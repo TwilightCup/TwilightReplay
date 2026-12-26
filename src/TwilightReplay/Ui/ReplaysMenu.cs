@@ -198,8 +198,9 @@ namespace TwilightReplay
         {
             GameObject bar = UiUtil.NewUiObject("HeaderBar", parent);
             var barLe = bar.AddComponent<LayoutElement>();
-            barLe.minHeight = 46f;
-            barLe.preferredHeight = 46f;
+            barLe.minHeight = 40f;
+            barLe.preferredHeight = 40f;
+            barLe.flexibleHeight = 0f;
 
             var hlg = bar.AddComponent<HorizontalLayoutGroup>();
             hlg.spacing = 8f;
@@ -299,6 +300,7 @@ namespace TwilightReplay
             var le = hdr.AddComponent<LayoutElement>();
             le.minHeight = 30f;
             le.preferredHeight = 30f;
+            le.flexibleHeight = 0f;
 
             var hlg = hdr.AddComponent<HorizontalLayoutGroup>();
             hlg.padding = new RectOffset(10, 10, 2, 2);
@@ -335,6 +337,7 @@ namespace TwilightReplay
             var boxLe = box.AddComponent<LayoutElement>();
             boxLe.minHeight = 118f;
             boxLe.preferredHeight = 118f;
+            boxLe.flexibleHeight = 0f;
 
             var vlg = box.AddComponent<VerticalLayoutGroup>();
             vlg.padding = new RectOffset(12, 12, 8, 8);
@@ -354,6 +357,7 @@ namespace TwilightReplay
             var actLe = actionRow.AddComponent<LayoutElement>();
             actLe.minHeight = 36f;
             actLe.preferredHeight = 36f;
+            actLe.flexibleHeight = 0f;
 
             var hlg = actionRow.AddComponent<HorizontalLayoutGroup>();
             hlg.spacing = 8f;
@@ -577,6 +581,7 @@ namespace TwilightReplay
             var le = btn.gameObject.AddComponent<LayoutElement>();
             le.minHeight = 36f;
             le.preferredHeight = 36f;
+            le.flexibleHeight = 0f;
 
             var hlg = btn.gameObject.AddComponent<HorizontalLayoutGroup>();
             hlg.padding = new RectOffset(10, 10, 2, 2);
