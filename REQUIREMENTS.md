@@ -233,7 +233,7 @@ Because timing, validity, tag classification, and personal best (PB) tracking be
 - **R8.3 Localization**
   - Follows `HSRTimer`'s localization format (`KEY:Value`, `#` comments, `__LANG_NAME__`, UTF-8 without BOM) and lookup chain (`active -> en -> key`).
   - Ships embedded `en.txt` (mandatory English base) and `zh-Hans.txt` (Simplified Chinese), seeded to `<BepInEx config dir>/TwilightReplay/lang/` on first run so users can override/add translations.
-  - All settings tab labels, playback HUD labels, exit dialog strings, native menu strings, and console feedback are localized (console logs remain English).
+  - All settings tab labels, playback HUD labels, exit dialog strings, `LevelSelectMenu2` overlay/button strings, and console feedback are localized (`ReplaysMenu` and console logs remain English-only).
 
 ---
 

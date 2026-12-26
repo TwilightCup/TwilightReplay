@@ -40,18 +40,8 @@ namespace TwilightReplay
         private bool _confirmDeleteOpen;
 
         // Cached UI references
-        private TextMeshProUGUI _titleText;
         private TextMeshProUGUI _tagFilterLabel;
         private TextMeshProUGUI _sortLabel;
-        private TextMeshProUGUI _openFolderLabel;
-        private TextMeshProUGUI _refreshLabel;
-        private TextMeshProUGUI _backLabel;
-
-        private TextMeshProUGUI _colRunnerText;
-        private TextMeshProUGUI _colTimeText;
-        private TextMeshProUGUI _colTagText;
-        private TextMeshProUGUI _colDateText;
-        private TextMeshProUGUI _colStatusText;
 
         private RectTransform _categoryContent;
         private RectTransform _listContent;
@@ -60,15 +50,10 @@ namespace TwilightReplay
         private TextMeshProUGUI _detailText;
         private TextMeshProUGUI _statusText;
         private Button _playBtn;
-        private TextMeshProUGUI _playLabel;
         private Button _exportBtn;
-        private TextMeshProUGUI _exportLabel;
         private Button _deleteBtn;
-        private TextMeshProUGUI _deleteLabel;
         private Button _confirmDeleteBtn;
-        private TextMeshProUGUI _confirmDeleteLabel;
         private Button _cancelDeleteBtn;
-        private TextMeshProUGUI _cancelDeleteLabel;
 
         private readonly List<Button> _rowButtons = new List<Button>();
 
@@ -93,7 +78,6 @@ namespace TwilightReplay
             Subscribe();
             _confirmDeleteOpen = false;
             ReplayLibrary.Instance.Refresh();
-            RefreshStaticLabels();
             RebuildAll();
         }
 
@@ -133,7 +117,6 @@ namespace TwilightReplay
                 return;
             _subscribed = true;
             ReplayLibrary.Instance.LibraryChanged += OnLibraryChanged;
-            LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
         }
 
         private void Unsubscribe()
@@ -142,21 +125,12 @@ namespace TwilightReplay
                 return;
             _subscribed = false;
             ReplayLibrary.Instance.LibraryChanged -= OnLibraryChanged;
-            LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
         }
 
         private void OnLibraryChanged()
         {
             if (!_built || !gameObject.activeInHierarchy)
                 return;
-            RebuildAll();
-        }
-
-        private void OnLanguageChanged()
-        {
-            if (!_built)
-                return;
-            RefreshStaticLabels();
             RebuildAll();
         }
 
@@ -191,7 +165,7 @@ namespace TwilightReplay
 
             BuildHeader(card.transform);
             BuildBody(card.transform);
-            RefreshStaticLabels();
+            RefreshFilterButtons();
         }
 
         private void BuildHeader(Transform parent)
@@ -208,8 +182,8 @@ namespace TwilightReplay
             hlg.childForceExpandWidth = false;
             hlg.childForceExpandHeight = true;
 
-            _titleText = UiUtil.CreateLabel("Title", bar.transform, "", 30f, Color.white, TextAlignmentOptions.Left, true);
-            _titleText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            TextMeshProUGUI titleText = UiUtil.CreateLabel("Title", bar.transform, "Replays", 30f, Color.white, TextAlignmentOptions.Left, true);
+            titleText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
             Button tagBtn = UiUtil.CreateStyledButton("TagFilterBtn", bar.transform, "", 16f,
                 new Color(0.16f, 0.22f, 0.30f, 0.95f), Color.white, out _tagFilterLabel);
@@ -221,18 +195,19 @@ namespace TwilightReplay
             sortBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 170f;
             sortBtn.onClick.AddListener(ToggleSortMode);
 
-            Button openBtn = UiUtil.CreateStyledButton("OpenFolderBtn", bar.transform, "", 16f,
-                new Color(0.18f, 0.24f, 0.32f, 0.95f), Color.white, out _openFolderLabel);
+            TextMeshProUGUI unusedLabel;
+            Button openBtn = UiUtil.CreateStyledButton("OpenFolderBtn", bar.transform, "Open Folder", 16f,
+                new Color(0.18f, 0.24f, 0.32f, 0.95f), Color.white, out unusedLabel);
             openBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 136f;
             openBtn.onClick.AddListener(OnOpenFolderClicked);
 
-            Button refreshBtn = UiUtil.CreateStyledButton("RefreshBtn", bar.transform, "", 16f,
-                new Color(0.18f, 0.24f, 0.32f, 0.95f), Color.white, out _refreshLabel);
+            Button refreshBtn = UiUtil.CreateStyledButton("RefreshBtn", bar.transform, "Refresh", 16f,
+                new Color(0.18f, 0.24f, 0.32f, 0.95f), Color.white, out unusedLabel);
             refreshBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 104f;
             refreshBtn.onClick.AddListener(OnRefreshClicked);
 
-            Button backBtn = UiUtil.CreateStyledButton("BackBtn", bar.transform, "", 16f,
-                new Color(0.28f, 0.20f, 0.22f, 0.95f), Color.white, out _backLabel);
+            Button backBtn = UiUtil.CreateStyledButton("BackBtn", bar.transform, "Back", 16f,
+                new Color(0.28f, 0.20f, 0.22f, 0.95f), Color.white, out unusedLabel);
             backBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 96f;
             backBtn.onClick.AddListener(OnBack);
         }
@@ -310,20 +285,20 @@ namespace TwilightReplay
             hlg.childForceExpandHeight = true;
 
             Color hdrColor = new Color(0.78f, 0.86f, 0.96f, 1f);
-            _colRunnerText = UiUtil.CreateLabel("ColRunner", hdr.transform, "", 15f, hdrColor, TextAlignmentOptions.Left, true);
-            _colRunnerText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            TextMeshProUGUI colRunner = UiUtil.CreateLabel("ColRunner", hdr.transform, "Runner", 15f, hdrColor, TextAlignmentOptions.Left, true);
+            colRunner.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
-            _colTimeText = UiUtil.CreateLabel("ColTime", hdr.transform, "", 15f, hdrColor, TextAlignmentOptions.Right, true);
-            _colTimeText.gameObject.AddComponent<LayoutElement>().preferredWidth = 115f;
+            TextMeshProUGUI colTime = UiUtil.CreateLabel("ColTime", hdr.transform, "Time", 15f, hdrColor, TextAlignmentOptions.Right, true);
+            colTime.gameObject.AddComponent<LayoutElement>().preferredWidth = 115f;
 
-            _colTagText = UiUtil.CreateLabel("ColTag", hdr.transform, "", 15f, hdrColor, TextAlignmentOptions.Center, true);
-            _colTagText.gameObject.AddComponent<LayoutElement>().preferredWidth = 120f;
+            TextMeshProUGUI colTag = UiUtil.CreateLabel("ColTag", hdr.transform, "Category", 15f, hdrColor, TextAlignmentOptions.Center, true);
+            colTag.gameObject.AddComponent<LayoutElement>().preferredWidth = 120f;
 
-            _colDateText = UiUtil.CreateLabel("ColDate", hdr.transform, "", 15f, hdrColor, TextAlignmentOptions.Center, true);
-            _colDateText.gameObject.AddComponent<LayoutElement>().preferredWidth = 155f;
+            TextMeshProUGUI colDate = UiUtil.CreateLabel("ColDate", hdr.transform, "Date", 15f, hdrColor, TextAlignmentOptions.Center, true);
+            colDate.gameObject.AddComponent<LayoutElement>().preferredWidth = 155f;
 
-            _colStatusText = UiUtil.CreateLabel("ColStatus", hdr.transform, "", 15f, hdrColor, TextAlignmentOptions.Center, true);
-            _colStatusText.gameObject.AddComponent<LayoutElement>().preferredWidth = 115f;
+            TextMeshProUGUI colStatus = UiUtil.CreateLabel("ColStatus", hdr.transform, "Status", 15f, hdrColor, TextAlignmentOptions.Center, true);
+            colStatus.gameObject.AddComponent<LayoutElement>().preferredWidth = 115f;
         }
 
         private void BuildDetailAndActions(Transform parent)
@@ -365,18 +340,19 @@ namespace TwilightReplay
             hlg.childForceExpandWidth = false;
             hlg.childForceExpandHeight = true;
 
-            _playBtn = UiUtil.CreateStyledButton("PlayBtn", actionRow.transform, "", 16f,
-                new Color(0.18f, 0.48f, 0.78f, 0.96f), Color.white, out _playLabel, TextAlignmentOptions.Center, true);
+            TextMeshProUGUI unusedLabel;
+            _playBtn = UiUtil.CreateStyledButton("PlayBtn", actionRow.transform, "Play", 16f,
+                new Color(0.18f, 0.48f, 0.78f, 0.96f), Color.white, out unusedLabel, TextAlignmentOptions.Center, true);
             _playBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 116f;
             _playBtn.onClick.AddListener(OnPlayClicked);
 
-            _exportBtn = UiUtil.CreateStyledButton("ExportBtn", actionRow.transform, "", 15f,
-                new Color(0.20f, 0.42f, 0.34f, 0.95f), Color.white, out _exportLabel);
+            _exportBtn = UiUtil.CreateStyledButton("ExportBtn", actionRow.transform, "Export Single Level", 15f,
+                new Color(0.20f, 0.42f, 0.34f, 0.95f), Color.white, out unusedLabel);
             _exportBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 176f;
             _exportBtn.onClick.AddListener(OnExportClicked);
 
-            _deleteBtn = UiUtil.CreateStyledButton("DeleteBtn", actionRow.transform, "", 15f,
-                new Color(0.50f, 0.18f, 0.18f, 0.95f), Color.white, out _deleteLabel);
+            _deleteBtn = UiUtil.CreateStyledButton("DeleteBtn", actionRow.transform, "Delete", 15f,
+                new Color(0.50f, 0.18f, 0.18f, 0.95f), Color.white, out unusedLabel);
             _deleteBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 104f;
             _deleteBtn.onClick.AddListener(() =>
             {
@@ -384,13 +360,13 @@ namespace TwilightReplay
                 UpdateActionBar();
             });
 
-            _confirmDeleteBtn = UiUtil.CreateStyledButton("ConfirmDeleteBtn", actionRow.transform, "", 15f,
-                new Color(0.72f, 0.16f, 0.16f, 0.98f), Color.white, out _confirmDeleteLabel, TextAlignmentOptions.Center, true);
+            _confirmDeleteBtn = UiUtil.CreateStyledButton("ConfirmDeleteBtn", actionRow.transform, "Confirm Delete", 15f,
+                new Color(0.72f, 0.16f, 0.16f, 0.98f), Color.white, out unusedLabel, TextAlignmentOptions.Center, true);
             _confirmDeleteBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 148f;
             _confirmDeleteBtn.onClick.AddListener(OnConfirmDeleteClicked);
 
-            _cancelDeleteBtn = UiUtil.CreateStyledButton("CancelDeleteBtn", actionRow.transform, "", 15f,
-                new Color(0.24f, 0.28f, 0.34f, 0.95f), Color.white, out _cancelDeleteLabel);
+            _cancelDeleteBtn = UiUtil.CreateStyledButton("CancelDeleteBtn", actionRow.transform, "Cancel", 15f,
+                new Color(0.24f, 0.28f, 0.34f, 0.95f), Color.white, out unusedLabel);
             _cancelDeleteBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 100f;
             _cancelDeleteBtn.onClick.AddListener(() =>
             {
@@ -403,38 +379,12 @@ namespace TwilightReplay
             _statusText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
         }
 
-        private void RefreshStaticLabels()
-        {
-            LocalizationService loc = LocalizationService.Instance;
-            SetText(_titleText, loc.Get("RM_TITLE"));
-            SetText(_openFolderLabel, loc.Get("RM_BTN_OPEN_FOLDER"));
-            SetText(_refreshLabel, loc.Get("RM_BTN_REFRESH"));
-            SetText(_backLabel, loc.Get("RM_BTN_BACK"));
-
-            SetText(_colRunnerText, loc.Get("RM_COL_RUNNER"));
-            SetText(_colTimeText, loc.Get("RM_COL_TIME"));
-            SetText(_colTagText, loc.Get("RM_COL_TAG"));
-            SetText(_colDateText, loc.Get("RM_COL_DATE"));
-            SetText(_colStatusText, loc.Get("RM_COL_STATUS"));
-
-            SetText(_playLabel, loc.Get("RM_BTN_PLAY"));
-            SetText(_exportLabel, loc.Get("RM_BTN_EXPORT"));
-            SetText(_deleteLabel, loc.Get("RM_BTN_DELETE"));
-            SetText(_confirmDeleteLabel, loc.Get("RM_BTN_CONFIRM_DELETE"));
-            SetText(_cancelDeleteLabel, loc.Get("RM_BTN_CANCEL"));
-
-            RefreshFilterButtons();
-        }
-
         private void RefreshFilterButtons()
         {
-            LocalizationService loc = LocalizationService.Instance;
-            string tagText = _tagFilter == "All" ? loc.Get("RM_FILTER_ALL") : _tagFilter;
-            SetText(_tagFilterLabel, loc.Get("RM_FILTER_TAG") + " " + tagText);
-            string sortText = _sortMode == ReplaySortMode.FastestTime
-                ? loc.Get("RM_SORT_FASTEST")
-                : loc.Get("RM_SORT_NEWEST");
-            SetText(_sortLabel, loc.Get("RM_SORT_LABEL") + " " + sortText);
+            string tagText = _tagFilter == "All" ? "All" : _tagFilter;
+            SetText(_tagFilterLabel, "Tag: " + tagText);
+            string sortText = _sortMode == ReplaySortMode.FastestTime ? "Fastest" : "Newest";
+            SetText(_sortLabel, "Sort: " + sortText);
         }
 
         private void RebuildAll()
@@ -464,16 +414,15 @@ namespace TwilightReplay
             for (int i = _categoryContent.childCount - 1; i >= 0; i--)
                 Destroy(_categoryContent.GetChild(i).gameObject);
 
-            LocalizationService loc = LocalizationService.Instance;
             ReplayLibrary lib = ReplayLibrary.Instance;
 
-            AddSidebarHeader(loc.Get("RM_CAT_ML_HEADER"));
+            AddSidebarHeader("Multi-Level");
             for (int i = 0; i < MultiLevelCategories.Length; i++)
             {
                 ReplayBrowseCategory cat = MultiLevelCategories[i];
                 int count = lib.GetCategoryCount(cat);
                 bool active = !_viewingSingleLevel && _activeCategory == cat;
-                string label = GetCategoryDisplayName(cat, loc) + "  (" + count + ")";
+                string label = GetCategoryDisplayName(cat) + "  (" + count + ")";
                 AddSidebarButton(label, active, () =>
                 {
                     _viewingSingleLevel = false;
@@ -484,12 +433,12 @@ namespace TwilightReplay
                 });
             }
 
-            AddSidebarHeader(loc.Get("RM_CAT_IL_HEADER"));
+            AddSidebarHeader("Single-Level");
             List<SingleLevelCatalogEntry> levels = lib.GetSingleLevelEntries();
             if (levels.Count == 0)
             {
                 TextMeshProUGUI empty = UiUtil.CreateLabel("EmptyIl", _categoryContent,
-                    loc.Get("RM_EMPTY_SINGLE"), 14f, new Color(0.72f, 0.78f, 0.86f, 0.80f));
+                    "No single-level replays available yet.", 14f, new Color(0.72f, 0.78f, 0.86f, 0.80f));
                 empty.enableWordWrapping = true;
                 empty.gameObject.AddComponent<LayoutElement>().preferredHeight = 40f;
             }
@@ -543,7 +492,6 @@ namespace TwilightReplay
             }
             _rowButtons.Clear();
 
-            LocalizationService loc = LocalizationService.Instance;
             ReplayLibrary lib = ReplayLibrary.Instance;
 
             _currentItems = _viewingSingleLevel
@@ -554,7 +502,7 @@ namespace TwilightReplay
             {
                 _selectedIndex = -1;
                 _emptyListText.gameObject.SetActive(true);
-                SetText(_emptyListText, loc.Get("RM_EMPTY_CATEGORY"));
+                SetText(_emptyListText, "No replays found in this category.");
                 return;
             }
 
@@ -566,12 +514,12 @@ namespace TwilightReplay
             {
                 ReplayProjectedItem item = _currentItems[i];
                 bool selected = (i == _selectedIndex);
-                Button rowBtn = CreateReplayRow(item, i, selected, loc);
+                Button rowBtn = CreateReplayRow(item, i, selected);
                 _rowButtons.Add(rowBtn);
             }
         }
 
-        private Button CreateReplayRow(ReplayProjectedItem item, int index, bool selected, LocalizationService loc)
+        private Button CreateReplayRow(ReplayProjectedItem item, int index, bool selected)
         {
             Color bg = GetRowColor(item, selected);
             TextMeshProUGUI dummy;
@@ -613,17 +561,17 @@ namespace TwilightReplay
             Color statusColor;
             if (!item.IsValid)
             {
-                statusStr = loc.Get("RM_BADGE_INVALID");
+                statusStr = "INVALID";
                 statusColor = new Color(1f, 0.45f, 0.45f, 1f);
             }
             else if (item.IsPbBadge)
             {
-                statusStr = loc.Get("RM_BADGE_PB");
+                statusStr = "PB";
                 statusColor = new Color(0.45f, 1f, 0.60f, 1f);
             }
             else
             {
-                statusStr = loc.Get("RM_BADGE_VALID");
+                statusStr = "Valid";
                 statusColor = new Color(0.72f, 0.88f, 0.78f, 0.90f);
             }
 
@@ -661,12 +609,11 @@ namespace TwilightReplay
 
         private void UpdateActionBar()
         {
-            LocalizationService loc = LocalizationService.Instance;
             ReplayProjectedItem sel = GetSelectedItem();
 
             if (sel == null)
             {
-                SetText(_detailText, loc.Get("RM_DETAIL_NONE"));
+                SetText(_detailText, "Select a replay to view details.");
                 _playBtn.interactable = false;
                 _exportBtn.gameObject.SetActive(false);
                 _deleteBtn.gameObject.SetActive(true);
@@ -681,21 +628,21 @@ namespace TwilightReplay
                 : 0;
 
             var parts = new List<string>(5);
-            parts.Add(loc.Format("RM_DETAIL_RUNNER", sel.PlayerName ?? "Player"));
+            parts.Add("Runner: " + (sel.PlayerName ?? "Player"));
             if (!string.IsNullOrEmpty(sel.LevelDisplayName))
-                parts.Add(loc.Format("RM_DETAIL_LEVEL", sel.LevelDisplayName));
-            parts.Add(loc.Format("RM_DETAIL_TIME", TwrFormat.FormatDurationMs(sel.DisplayDurationMs)));
-            parts.Add(loc.Format("RM_DETAIL_TAG", sel.CategoryKey ?? "Any"));
-            parts.Add(loc.Format("RM_DETAIL_SEGMENTS", segCount));
+                parts.Add("Level: " + sel.LevelDisplayName);
+            parts.Add("Time: " + TwrFormat.FormatDurationMs(sel.DisplayDurationMs));
+            parts.Add("Category: " + (sel.CategoryKey ?? "Any"));
+            parts.Add("Segments: " + segCount);
 
             string line1 = string.Join("   |   ", parts.ToArray());
-            string line2 = loc.Format("RM_DETAIL_DATE", UiUtil.FormatDateShort(sel.CreatedUtc));
+            string line2 = "Date: " + UiUtil.FormatDateShort(sel.CreatedUtc);
             if (sel.Source != null && !string.IsNullOrEmpty(sel.Source.FilePath))
                 line2 += "   |   " + Path.GetFileName(sel.Source.FilePath);
             if (sel.CanExportSingleLevel)
-                line2 += "   |   " + loc.Get("RM_DETAIL_SOURCE_ML");
+                line2 += "   |   Projected from a multi-level replay";
             if (!sel.IsValid && sel.InvalidReasons != null && sel.InvalidReasons.Length > 0)
-                line2 += "\n" + loc.Format("RM_DETAIL_INVALID_REASONS", string.Join(", ", sel.InvalidReasons));
+                line2 += "\nInvalid reasons: " + string.Join(", ", sel.InvalidReasons);
 
             SetText(_detailText, line1 + "\n" + line2);
 
@@ -708,7 +655,7 @@ namespace TwilightReplay
                 _deleteBtn.gameObject.SetActive(false);
                 _confirmDeleteBtn.gameObject.SetActive(true);
                 _cancelDeleteBtn.gameObject.SetActive(true);
-                SetText(_statusText, loc.Get("RM_STATUS_DELETE_CONFIRM"));
+                SetText(_statusText, "Delete this .twr file permanently?");
             }
             else
             {
@@ -731,7 +678,7 @@ namespace TwilightReplay
                 : ReplayPlaybackManager.Instance.StartMultiLevel(sel.Source, out err);
 
             if (!ok)
-                SetText(_statusText, LocalizationService.Instance.Format("RM_STATUS_LAUNCH_FAILED", err ?? "unknown"));
+                SetText(_statusText, "Failed to launch replay: " + (err ?? "unknown"));
         }
 
         private void OnExportClicked()
@@ -743,9 +690,9 @@ namespace TwilightReplay
             string exportedPath;
             string err;
             if (ReplayLibrary.Instance.ExportSingleLevel(sel, out exportedPath, out err))
-                SetText(_statusText, LocalizationService.Instance.Format("RM_STATUS_EXPORTED", Path.GetFileName(exportedPath)));
+                SetText(_statusText, "Exported single-level replay: " + Path.GetFileName(exportedPath));
             else
-                SetText(_statusText, LocalizationService.Instance.Format("RM_STATUS_EXPORT_FAILED", err ?? "unknown"));
+                SetText(_statusText, "Export failed: " + (err ?? "unknown"));
         }
 
         private void OnConfirmDeleteClicked()
@@ -757,24 +704,24 @@ namespace TwilightReplay
 
             string err;
             if (ReplayLibrary.Instance.DeleteReplay(sel.Source, out err))
-                SetText(_statusText, LocalizationService.Instance.Get("RM_STATUS_DELETED"));
+                SetText(_statusText, "Deleted replay file.");
             else
-                SetText(_statusText, LocalizationService.Instance.Format("RM_STATUS_DELETE_FAILED", err ?? "unknown"));
+                SetText(_statusText, "Delete failed: " + (err ?? "unknown"));
         }
 
         private void OnOpenFolderClicked()
         {
             string err;
             if (UiUtil.OpenDirectory(ConfigService.Instance.ResolveReplaysDirectory(), out err))
-                SetText(_statusText, LocalizationService.Instance.Get("RM_STATUS_OPENED_FOLDER"));
+                SetText(_statusText, "Opened replays folder.");
             else
-                SetText(_statusText, LocalizationService.Instance.Format("RM_STATUS_OPEN_FOLDER_FAILED", err ?? "unknown"));
+                SetText(_statusText, "Failed to open folder: " + (err ?? "unknown"));
         }
 
         private void OnRefreshClicked()
         {
             ReplayLibrary.Instance.Refresh();
-            SetText(_statusText, LocalizationService.Instance.Format("RM_STATUS_REFRESHED", ReplayLibrary.Instance.AllEntries.Count));
+            SetText(_statusText, "Loaded " + ReplayLibrary.Instance.AllEntries.Count + " replay file(s).");
         }
 
         private void CycleTagFilter()
@@ -825,17 +772,17 @@ namespace TwilightReplay
             return new Color(0.11f, 0.15f, 0.21f, 0.80f);
         }
 
-        private static string GetCategoryDisplayName(ReplayBrowseCategory cat, LocalizationService loc)
+        private static string GetCategoryDisplayName(ReplayBrowseCategory cat)
         {
             switch (cat)
             {
-                case ReplayBrowseCategory.AnyPercent: return loc.Get("RM_CAT_ANY");
-                case ReplayBrowseCategory.SteamPercent: return loc.Get("RM_CAT_STEAM");
-                case ReplayBrowseCategory.DarkPercent: return loc.Get("RM_CAT_DARK");
-                case ReplayBrowseCategory.AztecPercent: return loc.Get("RM_CAT_AZTEC");
-                case ReplayBrowseCategory.Misc: return loc.Get("RM_CAT_MISC");
-                case ReplayBrowseCategory.Invalid: return loc.Get("RM_CAT_INVALID");
-                default: return loc.Get("RM_CAT_SINGLE");
+                case ReplayBrowseCategory.AnyPercent: return "Any%";
+                case ReplayBrowseCategory.SteamPercent: return "Steam%";
+                case ReplayBrowseCategory.DarkPercent: return "Dark%";
+                case ReplayBrowseCategory.AztecPercent: return "Aztec%";
+                case ReplayBrowseCategory.Misc: return "Misc";
+                case ReplayBrowseCategory.Invalid: return "Invalid";
+                default: return "Single Level";
             }
         }
 

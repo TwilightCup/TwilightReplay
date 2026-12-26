@@ -79,61 +79,10 @@ OVERLAY_COLLAPSE:Hide
 OVERLAY_EXPAND:Replays ({0})
 OVERLAY_PLAY_HINT:Click to play single-level replay
 
-# Dedicated ReplaysMenu
-RM_TITLE:Replays
-RM_CAT_HEADER:Categories
-RM_CAT_ML_HEADER:Multi-Level
-RM_CAT_IL_HEADER:Single-Level
-RM_CAT_ANY:Any%
-RM_CAT_STEAM:Steam%
-RM_CAT_DARK:Dark%
-RM_CAT_AZTEC:Aztec%
-RM_CAT_MISC:Misc
-RM_CAT_INVALID:Invalid
-RM_CAT_SINGLE:Single Level
-RM_FILTER_TAG:Tag:
-RM_FILTER_ALL:All
-RM_SORT_LABEL:Sort:
-RM_SORT_FASTEST:Fastest
-RM_SORT_NEWEST:Newest
-RM_COL_RUNNER:Runner
-RM_COL_TIME:Time
-RM_COL_TAG:Category
-RM_COL_DATE:Date
-RM_COL_STATUS:Status
-RM_BADGE_PB:PB
-RM_BADGE_INVALID:INVALID
-RM_BADGE_VALID:Valid
-RM_BADGE_PREFIX:Prefix
-RM_DETAIL_NONE:Select a replay to view details.
-RM_DETAIL_RUNNER:Runner: {0}
-RM_DETAIL_LEVEL:Level: {0}
-RM_DETAIL_TIME:Time: {0}
-RM_DETAIL_TAG:Category: {0}
-RM_DETAIL_DATE:Date: {0}
-RM_DETAIL_SEGMENTS:Segments: {0}
-RM_DETAIL_INVALID_REASONS:Invalid reasons: {0}
-RM_DETAIL_SOURCE_ML:Projected from a multi-level replay
-RM_BTN_PLAY:Play
-RM_BTN_EXPORT:Export Single Level
-RM_BTN_DELETE:Delete
-RM_BTN_CONFIRM_DELETE:Confirm Delete
-RM_BTN_CANCEL:Cancel
-RM_BTN_OPEN_FOLDER:Open Folder
-RM_BTN_REFRESH:Refresh
-RM_BTN_BACK:Back
-RM_EMPTY_CATEGORY:No replays found in this category.
-RM_EMPTY_SINGLE:No single-level replays available yet.
+# Shared status messages (used by Settings tab)
 RM_STATUS_REFRESHED:Loaded {0} replay file(s).
-RM_STATUS_EXPORTED:Exported single-level replay: {0}
-RM_STATUS_EXPORT_FAILED:Export failed: {0}
-RM_STATUS_DELETED:Deleted replay file.
-RM_STATUS_DELETE_FAILED:Delete failed: {0}
-RM_STATUS_LAUNCH_FAILED:Failed to launch replay: {0}
-RM_STATUS_DELETE_CONFIRM:Delete this .twr file permanently?
 RM_STATUS_OPENED_FOLDER:Opened replays folder.
 RM_STATUS_OPEN_FOLDER_FAILED:Failed to open folder: {0}
-RM_STATUS_COUNT:{0} item(s)
 
 # Recording / feedback notifications
 MSG_SAVED_REPLAY:Replay saved: {0}
