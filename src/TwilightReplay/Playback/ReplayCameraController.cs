@@ -319,8 +319,8 @@ namespace TwilightReplay
                 if (Input.GetKey(KeyCode.S)) move -= rot * Vector3.forward;
                 if (Input.GetKey(KeyCode.D)) move += rot * Vector3.right;
                 if (Input.GetKey(KeyCode.A)) move -= rot * Vector3.right;
-                if (Input.GetKey(KeyCode.Space)) move += Vector3.up;
-                if (Input.GetKey(KeyCode.LeftControl)) move -= Vector3.up;
+                if (Input.GetKey(KeyCode.Q)) move += Vector3.up;
+                if (Input.GetKey(KeyCode.Z)) move -= Vector3.up;
 
                 if (move.sqrMagnitude > 1f)
                     move.Normalize();

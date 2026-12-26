@@ -55,7 +55,7 @@ HUD_FRAME_COUNTER:Frame {0}/{1}
 HUD_SEGMENT_BADGE:Seg {0}/{1}
 HUD_MARKER_TOOLTIP:Jump to {0} ({1})
 HUD_HIDE_HINT:Press {0} to toggle HUD
-HUD_FREECAM_HINT:WASD Move | Space/Ctrl Up/Down | Shift Boost | RMB Look | Scroll Speed
+HUD_FREECAM_HINT:WASD Move | Q/Z Up/Down | Shift Boost | RMB Look | Scroll Speed
 HUD_ORBIT_HINT:RMB Drag Orbit | Scroll Zoom
 HUD_PAUSED_BADGE:PAUSED
 HUD_INVALID_BADGE:INVALID

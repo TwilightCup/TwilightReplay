@@ -55,7 +55,7 @@ HUD_FRAME_COUNTER:帧 {0}/{1}
 HUD_SEGMENT_BADGE:分段 {0}/{1}
 HUD_MARKER_TOOLTIP:跳转到 {0} ({1})
 HUD_HIDE_HINT:按 {0} 切换控制栏
-HUD_FREECAM_HINT:WASD 移动 | 空格/Ctrl 上下 | Shift 加速 | 右键转动视角 | 滚轮调速
+HUD_FREECAM_HINT:WASD 移动 | Q/Z 上下 | Shift 加速 | 右键转动视角 | 滚轮调速
 HUD_ORBIT_HINT:右键拖动环绕 | 滚轮缩放
 HUD_PAUSED_BADGE:已暂停
 HUD_INVALID_BADGE:无效
