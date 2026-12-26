@@ -427,7 +427,7 @@ namespace TwilightReplay
 
         /// <summary>
         /// Cleanly stops playback, restores all mutated engine state, and optionally
-        /// returns to the main menu.
+        /// returns to the main menu while resetting the local player character state.
         /// </summary>
         public void Stop(bool returnToMenu = true)
         {
@@ -461,25 +461,100 @@ namespace TwilightReplay
             _isPaused = false;
             IsPlaying = false;
 
-            Physics.autoSimulation = true;
-            _cameraController.Detach();
-
-            Human human = Human.Localplayer;
-            if (human != null)
-                human.disableInput = false;
-
-            if (ReplayRecorder.instance != null)
-                ReplayRecorder.instance.state = ReplayRecorder.ReplayState.None;
-
-            // Immediately restore isMaster=true on persistent NetPlayer scopes.
-            SyncScopeMasterStates();
-
-            MenuSystem.keyboardState = KeyboardState.None;
-            Time.timeScale = 1f;
-
-            if (wasPlaying && returnToMenu && App.instance != null && App.state != AppSate.Menu)
+            try
             {
-                App.instance.PauseLeave(false);
+                _cameraController.Detach();
+
+                if (ReplayRecorder.instance != null)
+                    ReplayRecorder.instance.state = ReplayRecorder.ReplayState.None;
+
+                MenuSystem.keyboardState = KeyboardState.None;
+                Time.timeScale = 1f;
+
+                bool playerReset = false;
+                if (wasPlaying && returnToMenu)
+                {
+                    if (App.instance != null && App.state != AppSate.Menu)
+                    {
+                        App.instance.PauseLeave(false);
+                    }
+
+                    // Recreate the persistent local player (matching vanilla CustomizationController
+                    // StopLocalGame/StartLocalGame teardown) before re-enabling physics so the
+                    // ragdoll never receives a snap impulse or keeps abnormal posture from playback.
+                    playerReset = ResetLocalPlayerState();
+                }
+
+                if (!playerReset)
+                {
+                    Human human = Human.Localplayer;
+                    if (human != null)
+                        human.disableInput = false;
+
+                    // Immediately restore isMaster=true on persistent NetPlayer scopes.
+                    SyncScopeMasterStates();
+                }
+            }
+            finally
+            {
+                Physics.autoSimulation = true;
+            }
+        }
+
+        /// <summary>
+        /// Resets the persistent local player character by cycling
+        /// <c>NetGame.StopLocalGame()</c> and <c>NetGame.StartLocalGame()</c>,
+        /// matching the base game's skin customization exit path.
+        /// </summary>
+        private static bool ResetLocalPlayerState()
+        {
+            if (NetGame.instance == null || !NetGame.isLocal || NetGame.isServer || NetGame.isClient)
+                return false;
+
+            var oldPlayers = new List<NetPlayer>();
+            if (NetGame.instance.players != null)
+            {
+                for (int i = 0; i < NetGame.instance.players.Count; i++)
+                {
+                    NetPlayer p = NetGame.instance.players[i];
+                    if (p != null)
+                        oldPlayers.Add(p);
+                }
+            }
+
+            try
+            {
+                NetGame.instance.StopLocalGame();
+
+                // DespawnPlayer() defers Destroy() until end of frame. Deactivate the old
+                // NetPlayer GameObjects immediately and clear isLocalPlayer so OnDisable()
+                // removes them from Human.all/NetScope.all and invalidates Human.localPlayer
+                // before StartLocalGame() spawns the fresh player.
+                for (int i = 0; i < oldPlayers.Count; i++)
+                {
+                    NetPlayer p = oldPlayers[i];
+                    if (p == null)
+                        continue;
+                    p.isLocalPlayer = false;
+                    if (p.gameObject != null)
+                        p.gameObject.SetActive(false);
+                }
+
+                NetGame.instance.StartLocalGame();
+
+                if (ReplayLog.IsDebugEnabled)
+                    ReplayLog.Debug("Play[ResetPlayer] recreated local player via StopLocalGame/StartLocalGame");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                ReplayLog.Warn("TwilightReplay: failed to reset local player state on exit: " + ex);
+                if (!NetGame.isLocal && !NetGame.isServer && !NetGame.isClient)
+                {
+                    try { NetGame.instance.StartLocalGame(); }
+                    catch (Exception) { }
+                }
+                return false;
             }
         }
 
