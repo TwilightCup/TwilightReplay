@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 
@@ -44,6 +45,9 @@ namespace TwilightReplay
         /// </summary>
         public void Refresh()
         {
+            bool debug = ReplayLog.IsDebugEnabled;
+            long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
+
             _entries.Clear();
             _byCategory.Clear();
             _byLevelKey.Clear();
@@ -85,6 +89,8 @@ namespace TwilightReplay
             }
 
             Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+            long tAfterScan = debug ? Stopwatch.GetTimestamp() : 0L;
+            int corruptCount = 0;
 
             var usedShortIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var tagSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -96,6 +102,7 @@ namespace TwilightReplay
                 string err;
                 if (!TwrFormat.TryReadManifest(path, out manifest, out err))
                 {
+                    corruptCount++;
                     ReplayLog.Warn("TwilightReplay: skipping corrupt replay '" + Path.GetFileName(path) + "': " + err);
                     continue;
                 }
@@ -120,6 +127,21 @@ namespace TwilightReplay
 
             _tagCategories.AddRange(tagSet);
             _tagCategories.Sort(StringComparer.OrdinalIgnoreCase);
+
+            if (debug)
+            {
+                long tEnd = Stopwatch.GetTimestamp();
+                double totalMs = ReplayLog.TicksToMs(tEnd - tStart);
+                double scanMs = ReplayLog.TicksToMs(tAfterScan - tStart);
+                double parseMs = ReplayLog.TicksToMs(tEnd - tAfterScan);
+                double perFileMs = files.Length > 0 ? (parseMs / files.Length) : 0.0;
+                int ilCount = GetCategoryCount(ReplayBrowseCategory.SingleLevel);
+                double heapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
+                ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                    "Perf[LibraryRefresh] files={0} valid={1} corrupt={2} ilItems={3} levels={4} tags={5} | total={6:0.2}ms (dir={7:0.2}ms parse={8:0.2}ms avg={9:0.3}ms/file) heap={10:0.1}MB",
+                    files.Length, _entries.Count, corruptCount, ilCount, _byLevelKey.Count, _tagCategories.Count,
+                    totalMs, scanMs, parseMs, perFileMs, heapMb));
+            }
 
             RaiseLibraryChanged();
         }

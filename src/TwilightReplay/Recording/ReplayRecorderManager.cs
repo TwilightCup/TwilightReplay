@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using HSRTimer;
 using Multiplayer;
 using UnityEngine;
@@ -41,12 +43,36 @@ namespace TwilightReplay
             public int MansionPrefixEndLevel = -1;
         }
 
+        private const int PerfWindowFrames = 300;
+
         private ActiveSegmentBuffer _activeSegment;
         private ActiveSegmentBuffer _lastCompletedSegment;
         private readonly List<ActiveSegmentBuffer> _completedSegments = new List<ActiveSegmentBuffer>();
         private ReplayFrame _pendingFrame;
         private bool _pendingFrameIsTransition;
         private bool _subscribed;
+
+        // Recording performance diagnostics (only populated when ReplayLog.IsDebugEnabled).
+        private bool _perfStepPending;
+        private long _perfWindowStartTs;
+        private int _perfWindowFrames;
+        private int _perfWindowTransitionFrames;
+        private long _perfPostSimTicksSum;
+        private long _perfPostSimTicksMax;
+        private long _perfScopeStepTicks;
+        private int _perfScopeStepCount;
+        private long _perfScopeTicksSum;
+        private long _perfScopeTicksMax;
+        private int _perfScopeCountSum;
+        private int _perfScopeCountMax;
+        private long _perfScopeBytesWindow;
+        private long _perfSegmentScopeBytes;
+        private long _perfCamTicksSum;
+        private long _perfCamTicksMax;
+        private int _perfCamCalls;
+        private int _perfGc0Start;
+        private int _perfGc1Start;
+        private int _perfGc2Start;
 
         public bool IsRecording
         {
@@ -153,6 +179,18 @@ namespace TwilightReplay
             bool canRecord = !info.IsEpilogue && info.IsLocal && PassesRecordingGate();
             if (!canRecord)
             {
+                if (ReplayLog.IsDebugEnabled)
+                {
+                    string skipReason = info.IsEpilogue ? "epilogue"
+                        : !info.IsLocal ? "non-local"
+                        : ReplayPlaybackManager.IsPlaying ? "playback-active"
+                        : (ConfigService.Instance == null || !ConfigService.Instance.Settings.RecordingEnabled) ? "recording-disabled"
+                        : "gate-closed";
+                    ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                        "Rec[SegmentSkip] level={0} name=\"{1}\" reason={2}",
+                        info.LevelKey ?? "?", info.DisplayName ?? "", skipReason));
+                }
+
                 // Entering Credits epilogue or non-recordable state finalizes any completed campaign segments.
                 if (info.IsEpilogue && _completedSegments.Count > 0)
                 {
@@ -190,6 +228,15 @@ namespace TwilightReplay
             };
             _pendingFrame = null;
             _pendingFrameIsTransition = false;
+            ResetPerfWindow(true);
+
+            if (ReplayLog.IsDebugEnabled)
+            {
+                ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                    "Rec[SegmentStart] level={0} name=\"{1}\" type={2} num={3} mansionStart={4} cat={5} sessionSegs={6}",
+                    segManifest.levelKey, segManifest.displayName, info.LevelType, info.LevelNumber,
+                    info.IsMansionRunStart, info.CategoryKey ?? "Any", _completedSegments.Count + 1));
+            }
         }
 
         private void OnSegmentEnded(SegmentEndInfo info)
@@ -199,10 +246,20 @@ namespace TwilightReplay
 
             if (info.Retrying || !info.Completed)
             {
+                FlushPerfWindow("segment-discarded", _activeSegment.Manifest.levelKey);
+                if (ReplayLog.IsDebugEnabled)
+                {
+                    ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                        "Rec[SegmentDiscard] level={0} retrying={1} completed={2} frames={3}",
+                        _activeSegment.Manifest.levelKey, info.Retrying, info.Completed,
+                        _activeSegment.Payload.PlayableFrameCount));
+                }
+
                 // Discard unfinished active segment cleanly.
                 _activeSegment = null;
                 _pendingFrame = null;
                 _pendingFrameIsTransition = false;
+                ResetPerfWindow(true);
                 return;
             }
 
@@ -232,6 +289,16 @@ namespace TwilightReplay
             m.playableFrameCount = seg.Payload.PlayableFrameCount;
             m.transitionFrameCount = 0;
 
+            FlushPerfWindow("segment-end", m.levelKey);
+            if (ReplayLog.IsDebugEnabled)
+            {
+                ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                    "Rec[SegmentEnd] level={0} dur={1} frames={2} valid={3} ilPb={4} mlPb={5} rawScope={6:0.1}KB",
+                    m.levelKey, TwrFormat.FormatDurationMs(m.segmentDurationMs), m.playableFrameCount,
+                    m.isValid, m.wasIlPb, m.wasMlPrefixPb, _perfSegmentScopeBytes / 1024.0));
+            }
+            ResetPerfWindow(false);
+
             _completedSegments.Add(seg);
             _lastCompletedSegment = seg;
             _activeSegment = null;
@@ -241,6 +308,9 @@ namespace TwilightReplay
 
         private void OnRetryStarted()
         {
+            if (ReplayLog.IsDebugEnabled)
+                ReplayLog.Debug("Rec[RetryStarted] completedSegs=" + _completedSegments.Count);
+
             // Discard unfinished active segment, stop transition capture, evaluate completed segments.
             _activeSegment = null;
             _pendingFrame = null;
@@ -250,6 +320,9 @@ namespace TwilightReplay
 
         private void OnRunEnded(RunEndReason reason)
         {
+            if (ReplayLog.IsDebugEnabled)
+                ReplayLog.Debug("Rec[RunEnded] reason=" + reason + " completedSegs=" + _completedSegments.Count);
+
             // Discard unfinished active segment, stop transition capture, evaluate completed segments.
             _activeSegment = null;
             _pendingFrame = null;
@@ -291,6 +364,18 @@ namespace TwilightReplay
                 return;
             }
 
+            bool debug = ReplayLog.IsDebugEnabled;
+            long tStart = 0L;
+            if (debug)
+            {
+                CommitPendingPerfStep();
+                if (_perfWindowFrames >= PerfWindowFrames)
+                    FlushPerfWindow("window", target.Manifest.levelKey);
+                if (_perfWindowStartTs == 0L)
+                    InitPerfWindowStart();
+                tStart = Stopwatch.GetTimestamp();
+            }
+
             Human human = Human.Localplayer;
             var frame = new ReplayFrame
             {
@@ -315,6 +400,20 @@ namespace TwilightReplay
 
             _pendingFrame = frame;
             _pendingFrameIsTransition = isTransition;
+
+            if (debug)
+            {
+                long elapsed = Stopwatch.GetTimestamp() - tStart;
+                _perfPostSimTicksSum += elapsed;
+                if (elapsed > _perfPostSimTicksMax)
+                    _perfPostSimTicksMax = elapsed;
+                _perfWindowFrames++;
+                if (isTransition)
+                    _perfWindowTransitionFrames++;
+                _perfStepPending = true;
+                _perfScopeStepTicks = 0L;
+                _perfScopeStepCount = 0;
+            }
         }
 
         /// <summary>
@@ -333,25 +432,39 @@ namespace TwilightReplay
             if (_pendingFrameIsTransition && kind != ScopeKind.Player)
                 return;
 
+            bool debug = ReplayLog.IsDebugEnabled;
+            long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
+
             var sc = new ScopeFrameData
             {
                 Kind = kind,
                 OriginalNetId = scope.netId
             };
 
+            int copiedBytes = 0;
             if (full != null && full.position > 0)
             {
                 sc.StateBitLength = full.position;
                 sc.StateBytes = full.ToArray();
+                copiedBytes += sc.StateBytes.Length;
             }
 
             if (events != null && events.position > 0)
             {
                 sc.EventBitLength = events.position;
                 sc.EventBytes = events.ToArray();
+                copiedBytes += sc.EventBytes.Length;
             }
 
             _pendingFrame.Scopes.Add(sc);
+
+            if (debug)
+            {
+                _perfScopeStepTicks += (Stopwatch.GetTimestamp() - tStart);
+                _perfScopeStepCount++;
+                _perfScopeBytesWindow += copiedBytes;
+                _perfSegmentScopeBytes += copiedBytes;
+            }
         }
 
         /// <summary>
@@ -367,8 +480,20 @@ namespace TwilightReplay
             if (target == null || target.Payload == null || target.Payload.Frames.Count == 0)
                 return;
 
+            bool debug = ReplayLog.IsDebugEnabled;
+            long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
+
             ReplayFrame latest = target.Payload.Frames[target.Payload.Frames.Count - 1];
             latest.Camera = CaptureCameraFromController(camController);
+
+            if (debug)
+            {
+                long elapsed = Stopwatch.GetTimestamp() - tStart;
+                _perfCamTicksSum += elapsed;
+                if (elapsed > _perfCamTicksMax)
+                    _perfCamTicksMax = elapsed;
+                _perfCamCalls++;
+            }
         }
 
         private void SealTransitionCapture()
@@ -376,6 +501,13 @@ namespace TwilightReplay
             if (_lastCompletedSegment != null)
             {
                 _lastCompletedSegment.Manifest.transitionFrameCount = _lastCompletedSegment.Payload.TransitionFrameCount;
+                FlushPerfWindow("transition-seal", _lastCompletedSegment.Manifest.levelKey);
+                if (ReplayLog.IsDebugEnabled && _lastCompletedSegment.Payload.TransitionFrameCount > 0)
+                {
+                    ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                        "Rec[TransitionSeal] level={0} transitionFrames={1}",
+                        _lastCompletedSegment.Manifest.levelKey, _lastCompletedSegment.Payload.TransitionFrameCount));
+                }
                 _lastCompletedSegment = null;
             }
         }
@@ -393,6 +525,12 @@ namespace TwilightReplay
                 : SavePolicy.SaveOnAnyPass;
 
             List<ActiveSegmentBuffer> toSave = SelectSegmentsToSave(_completedSegments, policy);
+            if (ReplayLog.IsDebugEnabled)
+            {
+                ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                    "Rec[SavePolicy] policy={0} completed={1} selected={2}",
+                    policy, _completedSegments.Count, toSave != null ? toSave.Count : 0));
+            }
             if (toSave == null || toSave.Count == 0)
             {
                 ClearSession();
@@ -565,6 +703,86 @@ namespace TwilightReplay
             _completedSegments.Clear();
             _pendingFrame = null;
             _pendingFrameIsTransition = false;
+            ResetPerfWindow(true);
+        }
+
+        private void InitPerfWindowStart()
+        {
+            _perfWindowStartTs = Stopwatch.GetTimestamp();
+            _perfGc0Start = GC.CollectionCount(0);
+            _perfGc1Start = GC.CollectionCount(1);
+            _perfGc2Start = GC.CollectionCount(2);
+        }
+
+        private void ResetPerfWindow(bool resetSegmentTotals)
+        {
+            _perfStepPending = false;
+            _perfWindowStartTs = 0L;
+            _perfWindowFrames = 0;
+            _perfWindowTransitionFrames = 0;
+            _perfPostSimTicksSum = 0L;
+            _perfPostSimTicksMax = 0L;
+            _perfScopeStepTicks = 0L;
+            _perfScopeStepCount = 0;
+            _perfScopeTicksSum = 0L;
+            _perfScopeTicksMax = 0L;
+            _perfScopeCountSum = 0;
+            _perfScopeCountMax = 0;
+            _perfScopeBytesWindow = 0L;
+            _perfCamTicksSum = 0L;
+            _perfCamTicksMax = 0L;
+            _perfCamCalls = 0;
+            if (resetSegmentTotals)
+                _perfSegmentScopeBytes = 0L;
+        }
+
+        private void CommitPendingPerfStep()
+        {
+            if (!_perfStepPending)
+                return;
+            _perfStepPending = false;
+            _perfScopeTicksSum += _perfScopeStepTicks;
+            if (_perfScopeStepTicks > _perfScopeTicksMax)
+                _perfScopeTicksMax = _perfScopeStepTicks;
+            _perfScopeCountSum += _perfScopeStepCount;
+            if (_perfScopeStepCount > _perfScopeCountMax)
+                _perfScopeCountMax = _perfScopeStepCount;
+        }
+
+        private void FlushPerfWindow(string reason, string levelKey)
+        {
+            CommitPendingPerfStep();
+            if (!ReplayLog.IsDebugEnabled || _perfWindowFrames <= 0)
+            {
+                ResetPerfWindow(false);
+                return;
+            }
+
+            long nowTs = Stopwatch.GetTimestamp();
+            double wallSec = _perfWindowStartTs > 0L ? (ReplayLog.TicksToMs(nowTs - _perfWindowStartTs) / 1000.0) : 0.0;
+            double hz = wallSec > 0.001 ? (_perfWindowFrames / wallSec) : 0.0;
+            double postAvgMs = ReplayLog.TicksToMs(_perfPostSimTicksSum) / _perfWindowFrames;
+            double postMaxMs = ReplayLog.TicksToMs(_perfPostSimTicksMax);
+            double scopeAvgMs = ReplayLog.TicksToMs(_perfScopeTicksSum) / _perfWindowFrames;
+            double scopeMaxMs = ReplayLog.TicksToMs(_perfScopeTicksMax);
+            double avgScopes = (double)_perfScopeCountSum / _perfWindowFrames;
+            double bytesPerFrame = (double)_perfScopeBytesWindow / _perfWindowFrames;
+            double camAvgMs = _perfCamCalls > 0 ? (ReplayLog.TicksToMs(_perfCamTicksSum) / _perfCamCalls) : 0.0;
+            double camMaxMs = ReplayLog.TicksToMs(_perfCamTicksMax);
+            int gc0 = GC.CollectionCount(0) - _perfGc0Start;
+            int gc1 = GC.CollectionCount(1) - _perfGc1Start;
+            int gc2 = GC.CollectionCount(2) - _perfGc2Start;
+            double heapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
+
+            ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                "Perf[Record:{0}] level={1} frames={2}(tr={3}) {4:0.1}Hz | postSim={5:0.3}/{6:0.3}ms scope={7:0.3}/{8:0.3}ms cam={9:0.3}/{10:0.3}ms | scopes={11:0.1}/f(max {12}) bytes={13:0.0}B/f({14:0.1}KB win, {15:0.1}KB seg) | gc={16}/{17}/{18} heap={19:0.1}MB",
+                reason, levelKey ?? "?", _perfWindowFrames, _perfWindowTransitionFrames, hz,
+                postAvgMs, postMaxMs, scopeAvgMs, scopeMaxMs, camAvgMs, camMaxMs,
+                avgScopes, _perfScopeCountMax, bytesPerFrame,
+                _perfScopeBytesWindow / 1024.0, _perfSegmentScopeBytes / 1024.0,
+                gc0, gc1, gc2, heapMb));
+
+            ResetPerfWindow(false);
         }
 
         private static ScopeKind ClassifyScope(NetScope scope)

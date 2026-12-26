@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using HSRTimer;
 using Multiplayer;
 using UnityEngine;
@@ -57,6 +59,8 @@ namespace TwilightReplay
         private NetFrames _playerFrames;
         private readonly Dictionary<uint, NetFrames> _sceneFrames = new Dictionary<uint, NetFrames>();
 
+        private const int PerfWindowFrames = 300;
+
         private double _localFrameCursor;
         private int _localFrameInt;
         private float _localFrameFrac;
@@ -71,6 +75,25 @@ namespace TwilightReplay
         private bool _forceApplyStateNextTick;
         private float _fixedDeltaTime = 1f / 60f;
         private bool _suppressionRegistered;
+
+        // Playback performance diagnostics (only populated when ReplayLog.IsDebugEnabled).
+        private long _perfSceneLoadStartTs;
+        private long _perfWindowStartTs;
+        private int _perfWindowFrames;
+        private long _perfPreLateTicksSum;
+        private long _perfPreLateTicksMax;
+        private long _perfPlayScopeFrameTicks;
+        private int _perfPlayScopeFrameCount;
+        private long _perfPlayScopeTicksSum;
+        private long _perfPlayScopeTicksMax;
+        private int _perfPlayScopeCountSum;
+        private int _perfPlayScopeCountMax;
+        private long _perfLateTicksSum;
+        private long _perfLateTicksMax;
+        private int _perfPlayerMissFrames;
+        private int _perfGc0Start;
+        private int _perfGc1Start;
+        private int _perfGc2Start;
 
         public ReplayFileEntry ActiveEntry
         {
@@ -316,6 +339,12 @@ namespace TwilightReplay
             _cameraController.ResetMode();
 
             IsPlaying = true;
+            if (ReplayLog.IsDebugEnabled)
+            {
+                ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                    "Play[StartML] id={0} segs={1} totalFrames={2} dur={3} fixedDt={4:0.0000}",
+                    entry.ShortId, count, TotalGlobalFrames, TwrFormat.FormatDurationMs(TotalDurationMs), _fixedDeltaTime));
+            }
             return LoadSegmentAtFrame(0, 0, out error);
         }
 
@@ -369,6 +398,12 @@ namespace TwilightReplay
             _cameraController.ResetMode();
 
             IsPlaying = true;
+            if (ReplayLog.IsDebugEnabled)
+            {
+                ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                    "Play[StartIL] id={0} seg={1} level={2} frames={3} dur={4} fixedDt={5:0.0000}",
+                    entry.ShortId, segmentIndex, seg.levelKey ?? "?", frameCount, TwrFormat.FormatDurationMs(TotalDurationMs), _fixedDeltaTime));
+            }
             return LoadSegmentAtFrame(0, 0, out error);
         }
 
@@ -379,6 +414,12 @@ namespace TwilightReplay
         public void Stop(bool returnToMenu = true)
         {
             bool wasPlaying = IsPlaying;
+            if (wasPlaying)
+            {
+                FlushPlaybackPerfWindow("stop");
+                if (ReplayLog.IsDebugEnabled)
+                    ReplayLog.Debug("Play[Stop] returnToMenu=" + returnToMenu);
+            }
 
             ReleaseSegmentFrames();
             _activePayload = null;
@@ -523,6 +564,9 @@ namespace TwilightReplay
 
             if (targetIdx == _playbackPosIndex && !_loadingSegment && _activePayload != null)
             {
+                bool debug = ReplayLog.IsDebugEnabled;
+                long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
+
                 int maxLocal = Math.Max(0, GetEffectiveFrameCount() - 1);
                 targetLocal = Mathf.Clamp(targetLocal, 0, maxLocal);
                 _localFrameCursor = targetLocal;
@@ -531,9 +575,23 @@ namespace TwilightReplay
                 _lastPlayedFrameInt = targetLocal;
                 _forceApplyStateNextTick = true;
                 ForceRenderAllScopesImmediate();
+
+                if (debug)
+                {
+                    ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                        "Perf[PlaySeek] mode=local globalFrame={0} localFrame={1} cost={2:0.2}ms",
+                        clamped, targetLocal, ReplayLog.TicksToMs(Stopwatch.GetTimestamp() - tStart)));
+                }
             }
             else
             {
+                if (ReplayLog.IsDebugEnabled)
+                {
+                    ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                        "Play[SeekCrossSegment] globalFrame={0} targetSlot={1} targetLocal={2}",
+                        clamped, targetIdx, targetLocal));
+                }
+
                 string err;
                 if (!LoadSegmentAtFrame(targetIdx, targetLocal, out err))
                 {
@@ -551,6 +609,9 @@ namespace TwilightReplay
         {
             if (!IsPlaying || !_loadingSegment)
                 return;
+
+            bool debug = ReplayLog.IsDebugEnabled;
+            long tAfterLoad = debug ? Stopwatch.GetTimestamp() : 0L;
 
             _loadingSegment = false;
             Physics.autoSimulation = false;
@@ -579,6 +640,19 @@ namespace TwilightReplay
             // so SetMaster(false) makes bodies kinematic before the first RenderState.
             SyncScopeMasterStates();
             ForceRenderAllScopesImmediate();
+
+            ResetPlaybackPerfWindow();
+            if (debug)
+            {
+                long tEnd = Stopwatch.GetTimestamp();
+                double sceneLoadMs = _perfSceneLoadStartTs > 0L ? ReplayLog.TicksToMs(tAfterLoad - _perfSceneLoadStartTs) : 0.0;
+                double armMs = ReplayLog.TicksToMs(tEnd - tAfterLoad);
+                int liveScopes = NetScope.all != null ? NetScope.all.Count : 0;
+                ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                    "Perf[PlayAfterLoad] seg={0} startFrame={1} liveScopes={2} playerMatched={3} | sceneLoad={4:0.1}ms arm={5:0.2}ms",
+                    CurrentSegmentIndex, startFrame, liveScopes, _playerScopeMatchedThisTick, sceneLoadMs, armMs));
+                _perfSceneLoadStartTs = 0L;
+            }
         }
 
         /// <summary>
@@ -589,6 +663,16 @@ namespace TwilightReplay
         {
             if (!IsPlaying || _loadingSegment || _activePayload == null)
                 return;
+
+            bool debug = ReplayLog.IsDebugEnabled;
+            long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
+            if (debug)
+            {
+                if (_perfWindowStartTs == 0L)
+                    InitPlaybackPerfWindowStart();
+                _perfPlayScopeFrameTicks = 0L;
+                _perfPlayScopeFrameCount = 0;
+            }
 
             _playerScopeMatchedThisTick = false;
 
@@ -605,6 +689,7 @@ namespace TwilightReplay
                 {
                     if (_isMultiLevel && _playbackPosIndex + 1 < _playbackSegments.Count)
                     {
+                        FlushPlaybackPerfWindow("segment-chain");
                         string err;
                         if (!LoadSegmentAtFrame(_playbackPosIndex + 1, 0, out err))
                         {
@@ -626,6 +711,14 @@ namespace TwilightReplay
             _localFrameFrac = (float)(_localFrameCursor - _localFrameInt);
             if (_localFrameInt >= maxIdx)
                 _localFrameFrac = 0f;
+
+            if (debug)
+            {
+                long elapsed = Stopwatch.GetTimestamp() - tStart;
+                _perfPreLateTicksSum += elapsed;
+                if (elapsed > _perfPreLateTicksMax)
+                    _perfPreLateTicksMax = elapsed;
+            }
         }
 
         /// <summary>
@@ -641,6 +734,9 @@ namespace TwilightReplay
             if (frames == null)
                 return;
 
+            bool debug = ReplayLog.IsDebugEnabled;
+            long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
+
             bool isPlayer = scope is NetPlayer;
             if (isPlayer)
                 _playerScopeMatchedThisTick = true;
@@ -650,6 +746,12 @@ namespace TwilightReplay
             if (!_isPaused && !_exitConfirmOpen && !_forceApplyStateNextTick && _localFrameInt > _lastPlayedFrameInt)
             {
                 scope.PlaybackEvents(frames, _lastPlayedFrameInt, _localFrameInt);
+            }
+
+            if (debug)
+            {
+                _perfPlayScopeFrameTicks += (Stopwatch.GetTimestamp() - tStart);
+                _perfPlayScopeFrameCount++;
             }
         }
 
@@ -689,6 +791,9 @@ namespace TwilightReplay
             if (!IsPlaying || _loadingSegment || _activePayload == null)
                 return;
 
+            bool debug = ReplayLog.IsDebugEnabled;
+            long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
+
             int frameCount = GetEffectiveFrameCount();
             if (frameCount <= 0)
                 return;
@@ -715,6 +820,25 @@ namespace TwilightReplay
 
             _lastPlayedFrameInt = _localFrameInt;
             _forceApplyStateNextTick = false;
+
+            if (debug)
+            {
+                long elapsed = Stopwatch.GetTimestamp() - tStart;
+                _perfLateTicksSum += elapsed;
+                if (elapsed > _perfLateTicksMax)
+                    _perfLateTicksMax = elapsed;
+                _perfPlayScopeTicksSum += _perfPlayScopeFrameTicks;
+                if (_perfPlayScopeFrameTicks > _perfPlayScopeTicksMax)
+                    _perfPlayScopeTicksMax = _perfPlayScopeFrameTicks;
+                _perfPlayScopeCountSum += _perfPlayScopeFrameCount;
+                if (_perfPlayScopeFrameCount > _perfPlayScopeCountMax)
+                    _perfPlayScopeCountMax = _perfPlayScopeFrameCount;
+                if (!_playerScopeMatchedThisTick)
+                    _perfPlayerMissFrames++;
+                _perfWindowFrames++;
+                if (_perfWindowFrames >= PerfWindowFrames)
+                    FlushPlaybackPerfWindow("window");
+            }
         }
 
         private bool LoadSegmentAtFrame(int playbackPosIndex, int localFrame, out string error)
@@ -726,10 +850,15 @@ namespace TwilightReplay
                 return false;
             }
 
+            bool debug = ReplayLog.IsDebugEnabled;
+            long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
+
             PlaybackSegmentSlot slot = _playbackSegments[playbackPosIndex];
             SegmentPayload payload;
             if (!TwrFormat.TryReadSegmentPayload(_activeEntry.FilePath, slot.Manifest, out payload, out error))
                 return false;
+
+            long tAfterRead = debug ? Stopwatch.GetTimestamp() : 0L;
 
             ReleaseSegmentFrames();
             _activePayload = payload;
@@ -737,7 +866,21 @@ namespace TwilightReplay
             _pendingStartLocalFrame = localFrame;
             _loadingSegment = true;
             _playerScopeMatchedThisTick = false;
-            BuildSegmentNetFrames(payload);
+            int streamCount = BuildSegmentNetFrames(payload);
+
+            if (debug)
+            {
+                long tAfterBuild = Stopwatch.GetTimestamp();
+                double readMs = ReplayLog.TicksToMs(tAfterRead - tStart);
+                double buildMs = ReplayLog.TicksToMs(tAfterBuild - tAfterRead);
+                double heapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
+                ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                    "Perf[PlayLoadSeg] seg={0} level={1} targetFrame={2} frames={3} sceneScopes={4} streams={5} | read={6:0.2}ms buildNetFrames={7:0.2}ms heap={8:0.1}MB",
+                    slot.OriginalSegmentIndex, slot.Manifest.levelKey ?? "?", localFrame,
+                    payload != null && payload.Frames != null ? payload.Frames.Count : 0,
+                    _sceneFrames.Count, streamCount, readMs, buildMs, heapMb));
+                _perfSceneLoadStartTs = tAfterBuild;
+            }
 
             // Detach camera from old player instance before level unload.
             _cameraController.Detach();
@@ -791,14 +934,15 @@ namespace TwilightReplay
             }
         }
 
-        private void BuildSegmentNetFrames(SegmentPayload payload)
+        private int BuildSegmentNetFrames(SegmentPayload payload)
         {
             _playerFrames = new NetFrames();
             _sceneFrames.Clear();
 
             if (payload == null || payload.Frames == null)
-                return;
+                return 0;
 
+            int streamCount = 0;
             for (int f = 0; f < payload.Frames.Count; f++)
             {
                 ReplayFrame frame = payload.Frames[f];
@@ -829,15 +973,76 @@ namespace TwilightReplay
                     {
                         NetStream stateStream = NetStream.AllocStream(sc.StateBytes, -1, 0, false, false);
                         target.PushState(f, stateStream);
+                        streamCount++;
                     }
 
                     if (sc.EventBitLength > 0 && sc.EventBytes != null && sc.EventBytes.Length > 0)
                     {
                         NetStream eventStream = NetStream.AllocStream(sc.EventBytes, -1, 0, false, false);
                         target.PushEvents(f, eventStream);
+                        streamCount++;
                     }
                 }
             }
+            return streamCount;
+        }
+
+        private void InitPlaybackPerfWindowStart()
+        {
+            _perfWindowStartTs = Stopwatch.GetTimestamp();
+            _perfGc0Start = GC.CollectionCount(0);
+            _perfGc1Start = GC.CollectionCount(1);
+            _perfGc2Start = GC.CollectionCount(2);
+        }
+
+        private void ResetPlaybackPerfWindow()
+        {
+            _perfWindowStartTs = 0L;
+            _perfWindowFrames = 0;
+            _perfPreLateTicksSum = 0L;
+            _perfPreLateTicksMax = 0L;
+            _perfPlayScopeFrameTicks = 0L;
+            _perfPlayScopeFrameCount = 0;
+            _perfPlayScopeTicksSum = 0L;
+            _perfPlayScopeTicksMax = 0L;
+            _perfPlayScopeCountSum = 0;
+            _perfPlayScopeCountMax = 0;
+            _perfLateTicksSum = 0L;
+            _perfLateTicksMax = 0L;
+            _perfPlayerMissFrames = 0;
+        }
+
+        private void FlushPlaybackPerfWindow(string reason)
+        {
+            if (!ReplayLog.IsDebugEnabled || _perfWindowFrames <= 0)
+            {
+                ResetPlaybackPerfWindow();
+                return;
+            }
+
+            long nowTs = Stopwatch.GetTimestamp();
+            double wallSec = _perfWindowStartTs > 0L ? (ReplayLog.TicksToMs(nowTs - _perfWindowStartTs) / 1000.0) : 0.0;
+            double fps = wallSec > 0.001 ? (_perfWindowFrames / wallSec) : 0.0;
+            double preAvgMs = ReplayLog.TicksToMs(_perfPreLateTicksSum) / _perfWindowFrames;
+            double preMaxMs = ReplayLog.TicksToMs(_perfPreLateTicksMax);
+            double scopeAvgMs = ReplayLog.TicksToMs(_perfPlayScopeTicksSum) / _perfWindowFrames;
+            double scopeMaxMs = ReplayLog.TicksToMs(_perfPlayScopeTicksMax);
+            double lateAvgMs = ReplayLog.TicksToMs(_perfLateTicksSum) / _perfWindowFrames;
+            double lateMaxMs = ReplayLog.TicksToMs(_perfLateTicksMax);
+            double avgScopes = (double)_perfPlayScopeCountSum / _perfWindowFrames;
+            int gc0 = GC.CollectionCount(0) - _perfGc0Start;
+            int gc1 = GC.CollectionCount(1) - _perfGc1Start;
+            int gc2 = GC.CollectionCount(2) - _perfGc2Start;
+            double heapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
+
+            ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                "Perf[Playback:{0}] seg={1} frames={2} {3:0.1}fps speed={4:0.##}x cam={5} | pre={6:0.3}/{7:0.3}ms scope={8:0.3}/{9:0.3}ms late={10:0.3}/{11:0.3}ms | scopes={12:0.1}/f(max {13}) playerMiss={14} | gc={15}/{16}/{17} heap={18:0.1}MB",
+                reason, CurrentSegmentIndex, _perfWindowFrames, fps, _playbackSpeed, _cameraController.Mode,
+                preAvgMs, preMaxMs, scopeAvgMs, scopeMaxMs, lateAvgMs, lateMaxMs,
+                avgScopes, _perfPlayScopeCountMax, _perfPlayerMissFrames,
+                gc0, gc1, gc2, heapMb));
+
+            ResetPlaybackPerfWindow();
         }
 
         private void ReleaseSegmentFrames()

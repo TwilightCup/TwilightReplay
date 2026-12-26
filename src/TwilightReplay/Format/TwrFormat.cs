@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -56,6 +57,12 @@ namespace TwilightReplay
 
             manifest.formatVersion = FormatVersion;
 
+            bool debug = ReplayLog.IsDebugEnabled;
+            long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
+            long totalRawBytes = 0L;
+            long totalCompressedBytes = 0L;
+            int totalFrames = 0;
+
             byte[][] compressedBlobs = new byte[payloads.Count][];
             try
             {
@@ -65,8 +72,13 @@ namespace TwilightReplay
                     SegmentManifest seg = manifest.segments[i];
                     seg.playableFrameCount = payload.PlayableFrameCount;
                     seg.transitionFrameCount = payload.TransitionFrameCount;
-                    compressedBlobs[i] = SerializeAndCompressPayload(payload);
+                    long segRawBytes;
+                    compressedBlobs[i] = SerializeAndCompressPayload(payload, out segRawBytes);
                     seg.payloadCompressedLength = compressedBlobs[i].Length;
+                    totalRawBytes += segRawBytes;
+                    totalCompressedBytes += compressedBlobs[i].Length;
+                    if (payload.Frames != null)
+                        totalFrames += payload.Frames.Count;
                 }
             }
             catch (Exception ex)
@@ -75,7 +87,9 @@ namespace TwilightReplay
                 return false;
             }
 
+            long tAfterCompress = debug ? Stopwatch.GetTimestamp() : 0L;
             byte[] manifestBytes = StabilizeManifestBytes(manifest, compressedBlobs);
+            long tAfterManifest = debug ? Stopwatch.GetTimestamp() : 0L;
 
             string tmpPath = path + ".tmp";
             try
@@ -118,6 +132,23 @@ namespace TwilightReplay
                 else
                 {
                     File.Move(tmpPath, path);
+                }
+
+                if (debug)
+                {
+                    long tEnd = Stopwatch.GetTimestamp();
+                    double totalMs = ReplayLog.TicksToMs(tEnd - tStart);
+                    double compressMs = ReplayLog.TicksToMs(tAfterCompress - tStart);
+                    double manifestMs = ReplayLog.TicksToMs(tAfterManifest - tAfterCompress);
+                    double ioMs = ReplayLog.TicksToMs(tEnd - tAfterManifest);
+                    long fileBytes = PreambleLength + manifestBytes.Length + totalCompressedBytes;
+                    double ratio = totalRawBytes > 0L ? (100.0 * totalCompressedBytes / totalRawBytes) : 0.0;
+                    ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                        "Perf[TwrWrite] file={0} segs={1} frames={2} raw={3:0.1}KB gz={4:0.1}KB ({5:0.1}%) manifest={6}B file={7:0.1}KB | total={8:0.2}ms (compress={9:0.2}ms manifest={10:0.2}ms io={11:0.2}ms)",
+                        Path.GetFileName(path), payloads.Count, totalFrames,
+                        totalRawBytes / 1024.0, totalCompressedBytes / 1024.0, ratio,
+                        manifestBytes.Length, fileBytes / 1024.0,
+                        totalMs, compressMs, manifestMs, ioMs));
                 }
 
                 return true;
@@ -232,6 +263,9 @@ namespace TwilightReplay
                 return false;
             }
 
+            bool debug = ReplayLog.IsDebugEnabled;
+            long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
+
             try
             {
                 byte[] compressed;
@@ -258,6 +292,8 @@ namespace TwilightReplay
                     }
                 }
 
+                long tAfterRead = debug ? Stopwatch.GetTimestamp() : 0L;
+
                 byte[] rawBytes;
                 using (var input = new MemoryStream(compressed, false))
                 using (var gzip = new GZipStream(input, CompressionMode.Decompress, true))
@@ -267,7 +303,25 @@ namespace TwilightReplay
                     rawBytes = output.ToArray();
                 }
 
+                long tAfterDecompress = debug ? Stopwatch.GetTimestamp() : 0L;
+
                 payload = DeserializePayload(rawBytes);
+
+                if (debug)
+                {
+                    long tEnd = Stopwatch.GetTimestamp();
+                    double totalMs = ReplayLog.TicksToMs(tEnd - tStart);
+                    double readMs = ReplayLog.TicksToMs(tAfterRead - tStart);
+                    double gunzipMs = ReplayLog.TicksToMs(tAfterDecompress - tAfterRead);
+                    double parseMs = ReplayLog.TicksToMs(tEnd - tAfterDecompress);
+                    int frameCount = payload != null && payload.Frames != null ? payload.Frames.Count : 0;
+                    ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                        "Perf[TwrRead] file={0} level={1} frames={2} gz={3:0.1}KB raw={4:0.1}KB | total={5:0.2}ms (io={6:0.2}ms gunzip={7:0.2}ms parse={8:0.2}ms)",
+                        Path.GetFileName(path), seg.levelKey ?? "?", frameCount,
+                        compressed.Length / 1024.0, rawBytes.Length / 1024.0,
+                        totalMs, readMs, gunzipMs, parseMs));
+                }
+
                 return true;
             }
             catch (Exception ex)
@@ -390,8 +444,9 @@ namespace TwilightReplay
             return finalBytes;
         }
 
-        private static byte[] SerializeAndCompressPayload(SegmentPayload payload)
+        private static byte[] SerializeAndCompressPayload(SegmentPayload payload, out long uncompressedBytes)
         {
+            long rawBytes = 12L; // playableCount + transitionCount + frameCount
             using (var compressedStream = new MemoryStream())
             {
                 using (var gzip = new GZipStream(compressedStream, CompressionMode.Compress, true))
@@ -406,12 +461,14 @@ namespace TwilightReplay
                     {
                         ReplayFrame frame = frames[i] ?? new ReplayFrame();
                         bw.Write(frame.FrameIndex);
+                        rawBytes += 4L;
 
                         // Player ragdoll pose (17 segments)
                         bool hasPose = frame.Pose != null &&
                                        frame.Pose.Segments != null &&
                                        frame.Pose.Segments.Length == PlayerPoseSnapshot.RagdollSegmentCount;
                         bw.Write(hasPose ? (byte)1 : (byte)0);
+                        rawBytes += 1L;
                         if (hasPose)
                         {
                             for (int s = 0; s < PlayerPoseSnapshot.RagdollSegmentCount; s++)
@@ -425,11 +482,13 @@ namespace TwilightReplay
                                 bw.Write(sp.Rotation.z);
                                 bw.Write(sp.Rotation.w);
                             }
+                            rawBytes += PlayerPoseSnapshot.RagdollSegmentCount * 28L;
                         }
 
                         // Runner camera snapshot
                         bool hasCamera = frame.Camera != null;
                         bw.Write(hasCamera ? (byte)1 : (byte)0);
+                        rawBytes += 1L;
                         if (hasCamera)
                         {
                             RunnerCameraSnapshot cam = frame.Camera;
@@ -443,11 +502,13 @@ namespace TwilightReplay
                             bw.Write(cam.FieldOfView);
                             bw.Write(cam.CameraMode);
                             bw.Write(cam.Offset);
+                            rawBytes += 37L;
                         }
 
                         // Player input snapshot
                         bool hasInput = frame.Input != null;
                         bw.Write(hasInput ? (byte)1 : (byte)0);
+                        rawBytes += 1L;
                         if (hasInput)
                         {
                             PlayerInputSnapshot inp = frame.Input;
@@ -460,6 +521,7 @@ namespace TwilightReplay
                             bw.Write((ushort)inp.ActionBits);
                             bw.Write(inp.MouseDeltaX);
                             bw.Write(inp.MouseDeltaY);
+                            rawBytes += 34L;
                         }
 
                         // NetScope frames
@@ -468,6 +530,7 @@ namespace TwilightReplay
                         if (scopeCount > ushort.MaxValue)
                             scopeCount = ushort.MaxValue;
                         bw.Write((ushort)scopeCount);
+                        rawBytes += 2L;
 
                         for (int k = 0; k < scopeCount; k++)
                         {
@@ -478,30 +541,36 @@ namespace TwilightReplay
                                 bw.Write(0u);
                                 bw.Write(0);
                                 bw.Write(0);
+                                rawBytes += 13L;
                                 continue;
                             }
 
                             bw.Write((byte)sc.Kind);
                             bw.Write(sc.OriginalNetId);
+                            rawBytes += 5L;
 
                             int stateBits = (sc.StateBitLength > 0 && sc.StateBytes != null && sc.StateBytes.Length > 0)
                                 ? sc.StateBitLength
                                 : 0;
                             bw.Write(stateBits);
+                            rawBytes += 4L;
                             if (stateBits > 0)
                             {
                                 bw.Write(sc.StateBytes.Length);
                                 bw.Write(sc.StateBytes, 0, sc.StateBytes.Length);
+                                rawBytes += 4L + sc.StateBytes.Length;
                             }
 
                             int eventBits = (sc.EventBitLength > 0 && sc.EventBytes != null && sc.EventBytes.Length > 0)
                                 ? sc.EventBitLength
                                 : 0;
                             bw.Write(eventBits);
+                            rawBytes += 4L;
                             if (eventBits > 0)
                             {
                                 bw.Write(sc.EventBytes.Length);
                                 bw.Write(sc.EventBytes, 0, sc.EventBytes.Length);
+                                rawBytes += 4L + sc.EventBytes.Length;
                             }
                         }
                     }
@@ -509,6 +578,7 @@ namespace TwilightReplay
                     bw.Flush();
                 }
 
+                uncompressedBytes = rawBytes;
                 return compressedStream.ToArray();
             }
         }

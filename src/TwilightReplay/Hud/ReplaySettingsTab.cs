@@ -124,6 +124,11 @@ namespace TwilightReplay
             KeybindRow(loc, "KeySpeedDown", "SET_KEY_SPEED_DOWN", s.KeySpeedDown);
             KeybindRow(loc, "KeySpeedUp", "SET_KEY_SPEED_UP", s.KeySpeedUp);
 
+            // ── Diagnostics section ──────────────────────────────────────
+            Section(loc.Get("SET_SECTION_DIAGNOSTICS"));
+            s.DebugLogging = GUILayout.Toggle(s.DebugLogging, loc.Get("SET_DEBUG_LOGGING"), _toggle);
+            GUILayout.Label(loc.Get("SET_DEBUG_LOGGING_HINT"), _small);
+
             if (!string.IsNullOrEmpty(_statusMessage) && Time.unscaledTime < _statusExpireTime)
             {
                 GUILayout.Space(6f);

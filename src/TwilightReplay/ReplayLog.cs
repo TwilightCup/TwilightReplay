@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using BepInEx.Logging;
 
 namespace TwilightReplay
@@ -10,10 +11,30 @@ namespace TwilightReplay
     internal static class ReplayLog
     {
         private static ManualLogSource _logger;
+        private static readonly double MsPerTick = 1000.0 / Stopwatch.Frequency;
+
+        /// <summary>
+        /// Fast check for whether verbose debug and performance diagnostic logging is enabled.
+        /// Callers on hot paths should guard formatting and timing work with this flag.
+        /// </summary>
+        public static bool IsDebugEnabled
+        {
+            get
+            {
+                return _logger != null &&
+                       ConfigService.Instance != null &&
+                       ConfigService.Instance.Settings.DebugLogging;
+            }
+        }
 
         public static void Attach(ManualLogSource logger)
         {
             _logger = logger;
+        }
+
+        public static double TicksToMs(long elapsedTicks)
+        {
+            return elapsedTicks * MsPerTick;
         }
 
         public static void Info(string message)
@@ -33,7 +54,8 @@ namespace TwilightReplay
 
         public static void Debug(string message)
         {
-            if (_logger != null) _logger.LogDebug(message);
+            if (IsDebugEnabled)
+                _logger.LogInfo("[Debug] " + message);
         }
     }
 }

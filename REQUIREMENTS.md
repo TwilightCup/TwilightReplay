@@ -230,6 +230,7 @@ Because timing, validity, tag classification, and personal best (PB) tracking be
       - `KeyCycleCamera` (`C`)
       - `KeySpeedDown` (`LeftBracket`)
       - `KeySpeedUp` (`RightBracket`)
+    - `DebugLogging` (`bool`, default `false` — when enabled, logs extra lifecycle and normal-usage performance diagnostics to BepInEx log)
 - **R8.3 Localization**
   - Follows `HSRTimer`'s localization format (`KEY:Value`, `#` comments, `__LANG_NAME__`, UTF-8 without BOM) and lookup chain (`active -> en -> key`).
   - Ships embedded `en.txt` (mandatory English base) and `zh-Hans.txt` (Simplified Chinese), seeded to `<BepInEx config dir>/TwilightReplay/lang/` on first run so users can override/add translations.

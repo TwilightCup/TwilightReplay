@@ -107,6 +107,7 @@ namespace TwilightReplay
             var sb = new StringBuilder();
             sb.AppendLine("TwilightReplay v" + PluginInfo.PLUGIN_VERSION +
                           " | overlay=" + (TwilightInputOverlayBridge.IsIntegrated ? "integrated" : "absent") +
+                          " | debug=" + (ReplayLog.IsDebugEnabled ? "on" : "off") +
                           " | library=" + ReplayLibrary.Instance.AllEntries.Count + " file(s)");
 
             ReplayRecorderManager rec = ReplayRecorderManager.Instance;

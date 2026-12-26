@@ -31,6 +31,7 @@ namespace TwilightReplay
         public string ReplaysDirectory = "replays";
         public float FreecamSpeed = 12f;
         public float OrbitSensitivity = 2.5f;
+        public bool DebugLogging = false;
 
         public KeyCode KeyPlayPause = KeyCode.Space;
         public KeyCode KeyToggleHud = KeyCode.H;
@@ -57,7 +58,8 @@ namespace TwilightReplay
             "KeyFrameNext",
             "KeyCycleCamera",
             "KeySpeedDown",
-            "KeySpeedUp"
+            "KeySpeedUp",
+            "DebugLogging"
         };
 
         /// <summary>
@@ -141,6 +143,9 @@ namespace TwilightReplay
                     return true;
                 case "keyspeedup":
                     value = KeySpeedUp.ToString();
+                    return true;
+                case "debuglogging":
+                    value = DebugLogging ? "true" : "false";
                     return true;
                 default:
                     return false;
@@ -231,6 +236,17 @@ namespace TwilightReplay
                     return TryAssignKey(val, ref KeySpeedDown, out error);
                 case "keyspeedup":
                     return TryAssignKey(val, ref KeySpeedUp, out error);
+                case "debuglogging":
+                    {
+                        bool parsed;
+                        if (!TryParseBool(val, out parsed))
+                        {
+                            error = "Expected boolean (true/false/1/0/on/off).";
+                            return false;
+                        }
+                        DebugLogging = parsed;
+                        return true;
+                    }
                 default:
                     error = "Unknown setting key: " + key;
                     return false;
@@ -271,6 +287,7 @@ namespace TwilightReplay
             KeyCycleCamera = KeyCode.C;
             KeySpeedDown = KeyCode.LeftBracket;
             KeySpeedUp = KeyCode.RightBracket;
+            DebugLogging = false;
         }
 
         private static bool TryParseBool(string value, out bool result)
