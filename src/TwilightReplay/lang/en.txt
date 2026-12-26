@@ -27,9 +27,6 @@ SET_KEY_CYCLE_CAMERA:Cycle Camera
 SET_KEY_SPEED_DOWN:Slower Speed
 SET_KEY_SPEED_UP:Faster Speed
 SET_REBIND_PROMPT:Press any key... (ESC to cancel)
-SET_RESET_DEFAULTS:Reset Defaults
-SET_RESET_DONE:Defaults restored.
-SET_APPLIED_NOTE:Saved with HSRTimer settings
 SET_REFRESH_LIBRARY:Refresh Library
 SET_LIBRARY_COUNT:{0} replay file(s) indexed
 SET_PLAYER_NAME_ACTIVE:Active default: {0}

@@ -124,23 +124,9 @@ namespace TwilightReplay
             KeybindRow(loc, "KeySpeedDown", "SET_KEY_SPEED_DOWN", s.KeySpeedDown);
             KeybindRow(loc, "KeySpeedUp", "SET_KEY_SPEED_UP", s.KeySpeedUp);
 
-            // ── Footer ───────────────────────────────────────────────────
-            GUILayout.Space(8f);
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button(loc.Get("SET_RESET_DEFAULTS"), _button, GUILayout.Width(160f)))
-            {
-                s.ResetDefaults();
-                _pendingRebind = null;
-                cfg.Save();
-                SetStatus(loc.Get("SET_RESET_DONE"));
-            }
-            GUILayout.Space(8f);
-            GUILayout.Label(loc.Get("SET_APPLIED_NOTE"), _small);
-            GUILayout.EndHorizontal();
-
             if (!string.IsNullOrEmpty(_statusMessage) && Time.unscaledTime < _statusExpireTime)
             {
-                GUILayout.Space(2f);
+                GUILayout.Space(6f);
                 GUILayout.Label(_statusMessage, _small);
             }
         }
