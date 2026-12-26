@@ -349,10 +349,10 @@ namespace TwilightReplay
 
             GameObject[] candidates =
             {
-                lsm2.ShowSubscribedLevelButton,
-                lsm2.ShowLocalLevelButton,
                 lsm2.showCustomButton,
                 lsm2.showSubscribedButton,
+                lsm2.ShowSubscribedLevelButton,
+                lsm2.ShowLocalLevelButton,
                 lsm2.PlayButton,
                 lsm2.BackButton
             };
@@ -410,6 +410,7 @@ namespace TwilightReplay
         /// <summary>
         /// Clones a native HFF button if available, stripping localization and listeners;
         /// falls back to <see cref="CreateStyledButton"/> if no template is found.
+        /// Pass <paramref name="fontSize"/> &lt;= 0 to preserve the cloned template's native text sizing.
         /// </summary>
         public static Button CloneOrCreateButton(
             GameObject template,
@@ -419,6 +420,23 @@ namespace TwilightReplay
             float fontSize,
             Action onClick)
         {
+            GameObject rootGo;
+            return CloneOrCreateButton(template, name, parent, text, fontSize, onClick, out rootGo);
+        }
+
+        /// <summary>
+        /// Clones a native HFF button if available and outputs the created root <see cref="GameObject"/>
+        /// (which may differ from <c>btn.gameObject</c> if the <see cref="Button"/> sits on a child).
+        /// </summary>
+        public static Button CloneOrCreateButton(
+            GameObject template,
+            string name,
+            Transform parent,
+            string text,
+            float fontSize,
+            Action onClick,
+            out GameObject rootGo)
+        {
             Button btn;
             if (template != null && template)
             {
@@ -426,6 +444,7 @@ namespace TwilightReplay
                 go.name = name;
                 StripLocalizeComponents(go);
                 go.SetActive(true);
+                rootGo = go;
 
                 btn = go.GetComponentInChildren<Button>(true);
                 if (btn == null)
@@ -435,8 +454,11 @@ namespace TwilightReplay
                 TextMeshProUGUI tmp = go.GetComponentInChildren<TextMeshProUGUI>(true);
                 if (tmp != null)
                 {
-                    tmp.fontSize = fontSize;
-                    tmp.enableAutoSizing = false;
+                    if (fontSize > 0f)
+                    {
+                        tmp.fontSize = fontSize;
+                        tmp.enableAutoSizing = false;
+                    }
                     tmp.text = text ?? "";
                     EnsureFontForText(tmp);
                 }
@@ -452,10 +474,11 @@ namespace TwilightReplay
                     name,
                     parent,
                     text,
-                    fontSize,
+                    fontSize > 0f ? fontSize : 20f,
                     new Color(0.18f, 0.22f, 0.28f, 0.92f),
                     Color.white,
                     out lbl);
+                rootGo = btn.gameObject;
             }
 
             if (onClick != null)

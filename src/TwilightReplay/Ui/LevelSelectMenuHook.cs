@@ -204,21 +204,89 @@ namespace TwilightReplay
             if (parent == null)
                 return;
 
+            // Preserve the cloned template's native text sizing (fontSize <= 0) just like TwilightCore.
+            GameObject rootGo;
             Button btn = UiUtil.CloneOrCreateButton(
                 template,
                 ReplaysButtonName,
                 parent,
                 LocalizationService.Instance.Get("MENU_BTN_REPLAYS").ToUpper(),
-                22f,
-                () => OpenReplaysMenu(lsm2));
+                0f,
+                () => OpenReplaysMenu(lsm2),
+                out rootGo);
 
-            if (btn == null)
+            if (btn == null || rootGo == null)
                 return;
 
-            st.TopButtonGo = btn.gameObject;
+            LayoutGroup parentLayout = parent.GetComponent<LayoutGroup>();
+            var rt = rootGo.GetComponent<RectTransform>();
+            if (parentLayout == null && rt != null)
+            {
+                // Match TwilightCore's screen-edge nudge and shift cleanly away from any overlapping
+                // top-panel sibling (such as TwilightCore's CollectionsTitle button).
+                rt.anchoredPosition += new Vector2(-8f, -8f);
+                AvoidTopButtonOverlap(parent, rt);
+            }
+            else
+            {
+                // Keep near the start of AutoNavigation / HorizontalLayoutGroup order.
+                rootGo.transform.SetAsFirstSibling();
+            }
+
+            rootGo.SetActive(true);
+
+            st.TopButtonGo = rootGo;
             st.TopButton = btn;
             if (lsm2.topPanel != null && lsm2.topPanel)
                 lsm2.topPanel.Invalidate();
+
+            ReplayLog.Info(
+                "TwilightReplay: injected top Replays button under '" + parent.name +
+                "' using template '" + (template != null ? template.name : "fallback") +
+                "' (layoutGroup=" + (parentLayout != null ? parentLayout.GetType().Name : "none") +
+                ", anchoredPos=" + (rt != null ? rt.anchoredPosition.ToString() : "n/a") + ").");
+        }
+
+        private static void AvoidTopButtonOverlap(Transform parent, RectTransform myRt)
+        {
+            if (parent == null || myRt == null)
+                return;
+
+            float width = myRt.rect.width;
+            if (width < 40f)
+                width = Mathf.Max(180f, myRt.sizeDelta.x);
+            float step = width + 14f;
+            float dir = myRt.anchorMax.x > 0.5f ? -1f : 1f;
+
+            for (int attempt = 0; attempt < 6; attempt++)
+            {
+                bool overlaps = false;
+                for (int i = 0; i < parent.childCount; i++)
+                {
+                    Transform child = parent.GetChild(i);
+                    if (child == null || child == myRt || !child.gameObject.activeSelf)
+                        continue;
+                    if (child.GetComponentInChildren<Button>(true) == null)
+                        continue;
+
+                    var otherRt = child as RectTransform;
+                    if (otherRt == null)
+                        continue;
+
+                    float dx = Mathf.Abs(otherRt.anchoredPosition.x - myRt.anchoredPosition.x);
+                    float dy = Mathf.Abs(otherRt.anchoredPosition.y - myRt.anchoredPosition.y);
+                    if (dx < width * 0.85f && dy < 40f)
+                    {
+                        overlaps = true;
+                        break;
+                    }
+                }
+
+                if (!overlaps)
+                    break;
+
+                myRt.anchoredPosition += new Vector2(dir * step, 0f);
+            }
         }
 
         private void EnsureOverlay(HookState st)
@@ -237,6 +305,8 @@ namespace TwilightReplay
             rootRt.anchorMin = new Vector2(0.5f, 0.5f);
             rootRt.anchorMax = new Vector2(0.5f, 0.5f);
             rootRt.pivot = new Vector2(0.5f, 0f);
+            var rootIgnore = root.AddComponent<LayoutElement>();
+            rootIgnore.ignoreLayout = true;
             root.SetActive(false);
 
             var bg = root.AddComponent<RawImage>();
@@ -328,8 +398,23 @@ namespace TwilightReplay
             LevelSelectMenu2 lsm2 = st.Menu;
             bool isMp = IsMultiplayerMode(lsm2);
 
-            if (st.TopButtonGo != null && st.TopButtonGo && st.TopButtonGo.activeSelf == isMp)
-                st.TopButtonGo.SetActive(!isMp);
+            if (st.TopButtonGo != null && st.TopButtonGo)
+            {
+                bool shouldBeActive = !isMp;
+                if (st.TopButtonGo.activeSelf != shouldBeActive)
+                    st.TopButtonGo.SetActive(shouldBeActive);
+
+                if (shouldBeActive && lsm2.gameObject.activeInHierarchy)
+                {
+                    Transform parent = st.TopButtonGo.transform.parent;
+                    if (parent != null && parent.GetComponent<LayoutGroup>() == null)
+                    {
+                        var rt = st.TopButtonGo.GetComponent<RectTransform>();
+                        if (rt != null)
+                            AvoidTopButtonOverlap(parent, rt);
+                    }
+                }
+            }
 
             if (st.OverlayRoot == null || !st.OverlayRoot)
                 return;
