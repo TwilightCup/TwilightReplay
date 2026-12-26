@@ -65,5 +65,8 @@ namespace TwilightReplay
         public string LevelKey;
         public string DisplayName;
         public int Count;
+        public int LevelType;
+        public int LevelNumber;
+        public ulong WorkshopId;
     }
 }

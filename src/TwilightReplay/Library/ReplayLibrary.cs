@@ -30,8 +30,8 @@ namespace TwilightReplay
             new Dictionary<ReplayBrowseCategory, List<ReplayProjectedItem>>();
         private readonly Dictionary<string, List<ReplayProjectedItem>> _byLevelKey =
             new Dictionary<string, List<ReplayProjectedItem>>(StringComparer.OrdinalIgnoreCase);
-        private readonly Dictionary<string, string> _levelDisplayNames =
-            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, SingleLevelCatalogEntry> _levelMeta =
+            new Dictionary<string, SingleLevelCatalogEntry>(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> _tagCategories = new List<string>();
 
         public IList<ReplayFileEntry> AllEntries
@@ -47,7 +47,7 @@ namespace TwilightReplay
             _entries.Clear();
             _byCategory.Clear();
             _byLevelKey.Clear();
-            _levelDisplayNames.Clear();
+            _levelMeta.Clear();
             _tagCategories.Clear();
 
             InitCategoryBucket(ReplayBrowseCategory.AnyPercent);
@@ -166,37 +166,107 @@ namespace TwilightReplay
         }
 
         /// <summary>
-        /// Returns sorted single-level keys present in the library.
+        /// Returns sorted single-level keys present in the library in canonical level order.
         /// </summary>
         public List<string> GetSingleLevelKeys()
         {
-            var keys = new List<string>(_byLevelKey.Keys);
-            keys.Sort(StringComparer.OrdinalIgnoreCase);
+            List<SingleLevelCatalogEntry> entries = GetSingleLevelEntries();
+            var keys = new List<string>(entries.Count);
+            for (int i = 0; i < entries.Count; i++)
+                keys.Add(entries[i].LevelKey);
             return keys;
         }
 
         /// <summary>
-        /// Returns single-level catalog entries with display names and counts, sorted by display name.
+        /// Returns single-level catalog entries with display names and counts, sorted by
+        /// game level order: BuiltIn (main dreams) -> EditorPick (extra dreams) -> Workshop (by numeric ID).
         /// </summary>
         public List<SingleLevelCatalogEntry> GetSingleLevelEntries()
         {
             var result = new List<SingleLevelCatalogEntry>(_byLevelKey.Count);
             foreach (KeyValuePair<string, List<ReplayProjectedItem>> kv in _byLevelKey)
             {
-                string displayName;
-                if (!_levelDisplayNames.TryGetValue(kv.Key, out displayName) || string.IsNullOrEmpty(displayName))
-                    displayName = kv.Key;
-
-                result.Add(new SingleLevelCatalogEntry
+                SingleLevelCatalogEntry meta;
+                if (_levelMeta.TryGetValue(kv.Key, out meta))
                 {
-                    LevelKey = kv.Key,
-                    DisplayName = displayName,
-                    Count = kv.Value.Count
-                });
+                    result.Add(new SingleLevelCatalogEntry
+                    {
+                        LevelKey = kv.Key,
+                        DisplayName = !string.IsNullOrEmpty(meta.DisplayName) ? meta.DisplayName : kv.Key,
+                        Count = kv.Value.Count,
+                        LevelType = meta.LevelType,
+                        LevelNumber = meta.LevelNumber,
+                        WorkshopId = meta.WorkshopId
+                    });
+                }
+                else
+                {
+                    result.Add(new SingleLevelCatalogEntry
+                    {
+                        LevelKey = kv.Key,
+                        DisplayName = kv.Key,
+                        Count = kv.Value.Count,
+                        LevelType = (int)WorkshopItemSource.NotSpecified,
+                        LevelNumber = int.MaxValue,
+                        WorkshopId = 0UL
+                    });
+                }
             }
 
-            result.Sort((a, b) => string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase));
+            result.Sort(CompareSingleLevelEntries);
             return result;
+        }
+
+        private static int GetLevelSortGroup(int levelType)
+        {
+            switch ((WorkshopItemSource)levelType)
+            {
+                case WorkshopItemSource.BuiltIn: return 0;
+                case WorkshopItemSource.EditorPick: return 1;
+                case WorkshopItemSource.Subscription:
+                case WorkshopItemSource.LocalWorkshop: return 2;
+                default: return 3;
+            }
+        }
+
+        private static int CompareSingleLevelEntries(SingleLevelCatalogEntry a, SingleLevelCatalogEntry b)
+        {
+            int groupA = GetLevelSortGroup(a.LevelType);
+            int groupB = GetLevelSortGroup(b.LevelType);
+            if (groupA != groupB)
+                return groupA.CompareTo(groupB);
+
+            if (groupA == 0 || groupA == 1)
+            {
+                int numCmp = a.LevelNumber.CompareTo(b.LevelNumber);
+                if (numCmp != 0)
+                    return numCmp;
+            }
+            else if (groupA == 2)
+            {
+                bool hasIdA = a.WorkshopId > 0UL;
+                bool hasIdB = b.WorkshopId > 0UL;
+                if (hasIdA != hasIdB)
+                    return hasIdA ? -1 : 1;
+                if (hasIdA)
+                {
+                    int idCmp = a.WorkshopId.CompareTo(b.WorkshopId);
+                    if (idCmp != 0)
+                        return idCmp;
+                }
+            }
+            else
+            {
+                int numCmp = a.LevelNumber.CompareTo(b.LevelNumber);
+                if (numCmp != 0)
+                    return numCmp;
+            }
+
+            int nameCmp = string.Compare(a.DisplayName, b.DisplayName, StringComparison.OrdinalIgnoreCase);
+            if (nameCmp != 0)
+                return nameCmp;
+
+            return string.Compare(a.LevelKey, b.LevelKey, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -315,8 +385,25 @@ namespace TwilightReplay
                     levelKey = "unknown";
 
                 string displayName = ResolveSegmentDisplayName(seg, levelKey);
-                if (!_levelDisplayNames.ContainsKey(levelKey) && !string.IsNullOrEmpty(displayName))
-                    _levelDisplayNames[levelKey] = displayName;
+                SingleLevelCatalogEntry meta;
+                if (!_levelMeta.TryGetValue(levelKey, out meta))
+                {
+                    _levelMeta[levelKey] = new SingleLevelCatalogEntry
+                    {
+                        LevelKey = levelKey,
+                        DisplayName = displayName,
+                        LevelType = seg.levelType,
+                        LevelNumber = seg.levelNumber,
+                        WorkshopId = seg.GetWorkshopId()
+                    };
+                }
+                else
+                {
+                    if (string.IsNullOrEmpty(meta.DisplayName) && !string.IsNullOrEmpty(displayName))
+                        meta.DisplayName = displayName;
+                    if (meta.WorkshopId == 0UL)
+                        meta.WorkshopId = seg.GetWorkshopId();
+                }
 
                 var ilItem = new ReplayProjectedItem
                 {
