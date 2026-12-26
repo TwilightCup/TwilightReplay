@@ -32,14 +32,10 @@ namespace TwilightReplay
             public Button TopButton;
             public GameObject OverlayRoot;
             public RectTransform OverlayRt;
-            public TextMeshProUGUI OverlayTitle;
-            public Button ToggleButton;
-            public TextMeshProUGUI ToggleButtonLabel;
-            public GameObject ScrollGo;
             public RectTransform ListContent;
             public TextMeshProUGUI EmptyLabel;
             public string LastLevelKey;
-            public bool Expanded = true;
+            public float DesiredHeight = 48f;
             public bool Dirty = true;
         }
 
@@ -304,91 +300,36 @@ namespace TwilightReplay
             var rootRt = root.GetComponent<RectTransform>();
             rootRt.anchorMin = new Vector2(0.5f, 0.5f);
             rootRt.anchorMax = new Vector2(0.5f, 0.5f);
-            rootRt.pivot = new Vector2(0.5f, 0f);
+            rootRt.pivot = new Vector2(0.5f, 1f);
             var rootIgnore = root.AddComponent<LayoutElement>();
             rootIgnore.ignoreLayout = true;
             root.SetActive(false);
 
-            var bg = root.AddComponent<RawImage>();
-            bg.texture = Texture2D.whiteTexture;
-            bg.color = new Color(0.04f, 0.06f, 0.09f, 0.78f);
-            bg.raycastTarget = true;
-
-            var vlg = root.AddComponent<VerticalLayoutGroup>();
-            vlg.padding = new RectOffset(6, 6, 6, 6);
-            vlg.spacing = 4f;
-            vlg.childAlignment = TextAnchor.UpperCenter;
-            vlg.childForceExpandWidth = true;
-            vlg.childForceExpandHeight = false;
-
-            // Header bar
-            GameObject header = UiUtil.NewUiObject("Header", root.transform);
-            var headerLe = header.AddComponent<LayoutElement>();
-            headerLe.minHeight = 28f;
-            headerLe.preferredHeight = 28f;
-            var hlg = header.AddComponent<HorizontalLayoutGroup>();
-            hlg.spacing = 6f;
-            hlg.childAlignment = TextAnchor.MiddleLeft;
-            hlg.childForceExpandWidth = false;
-            hlg.childForceExpandHeight = true;
-
-            TextMeshProUGUI title = UiUtil.CreateLabel(
-                "Title",
-                header.transform,
-                LocalizationService.Instance.Get("OVERLAY_TITLE"),
-                18f,
-                new Color(0.95f, 0.97f, 1f, 1f),
-                TextAlignmentOptions.Left,
-                true);
-            var titleLe = title.gameObject.AddComponent<LayoutElement>();
-            titleLe.flexibleWidth = 1f;
-
-            TextMeshProUGUI toggleLbl;
-            Button toggleBtn = UiUtil.CreateStyledButton(
-                "ToggleBtn",
-                header.transform,
-                LocalizationService.Instance.Get("OVERLAY_COLLAPSE"),
-                14f,
-                new Color(0.18f, 0.24f, 0.34f, 0.90f),
-                new Color(0.90f, 0.94f, 1f, 1f),
-                out toggleLbl);
-            var toggleLe = toggleBtn.gameObject.AddComponent<LayoutElement>();
-            toggleLe.preferredWidth = 86f;
-            toggleBtn.onClick.AddListener(() =>
-            {
-                st.Expanded = !st.Expanded;
-                st.Dirty = true;
-            });
-
-            // Scrollable replay rows container
+            // Scrollable replay rows container matching ReplaysMenu styling
             RectTransform content;
             ScrollRect scroll = UiUtil.CreateVerticalScrollView(
                 "ReplayScroll",
                 root.transform,
                 new Color(0f, 0f, 0f, 0.22f),
-                3f,
-                new RectOffset(3, 3, 3, 3),
+                4f,
+                new RectOffset(6, 6, 6, 6),
                 out content);
-            var scrollLe = scroll.gameObject.AddComponent<LayoutElement>();
-            scrollLe.flexibleHeight = 1f;
-            scrollLe.minHeight = 40f;
+            UiUtil.Stretch(scroll.GetComponent<RectTransform>());
 
             TextMeshProUGUI emptyLabel = UiUtil.CreateLabel(
                 "EmptyLabel",
                 content,
                 LocalizationService.Instance.Get("OVERLAY_EMPTY"),
-                15f,
-                new Color(0.75f, 0.80f, 0.88f, 0.90f),
+                16f,
+                new Color(1f, 1f, 1f, 0.72f),
                 TextAlignmentOptions.Center);
             var emptyLe = emptyLabel.gameObject.AddComponent<LayoutElement>();
+            emptyLe.minHeight = 36f;
             emptyLe.preferredHeight = 36f;
+            emptyLe.flexibleHeight = 0f;
 
             st.OverlayRoot = root;
             st.OverlayRt = rootRt;
-            st.OverlayTitle = title;
-            st.ToggleButton = toggleBtn;
-            st.ToggleButtonLabel = toggleLbl;
-            st.ScrollGo = scroll.gameObject;
             st.ListContent = content;
             st.EmptyLabel = emptyLabel;
         }
@@ -449,13 +390,13 @@ namespace TwilightReplay
                 UiUtil.EnsureGraphicRaycaster(lsm2.transform);
             }
 
-            PositionOverlayOverTarget(st, target);
-
             if (st.Dirty)
             {
                 st.Dirty = false;
                 RebuildOverlayList(st, levelKey);
             }
+
+            PositionOverlayOverTarget(st, target);
         }
 
         private void PositionOverlayOverTarget(HookState st, GameObject target)
@@ -469,11 +410,12 @@ namespace TwilightReplay
             Vector3 bl = parentRt.InverseTransformPoint(_targetCorners[0]);
             Vector3 tr = parentRt.InverseTransformPoint(_targetCorners[2]);
 
-            float width = Mathf.Max(180f, tr.x - bl.x - 12f);
-            float fullHeight = Mathf.Max(80f, tr.y - bl.y - 12f);
-            float height = st.Expanded ? Mathf.Clamp(fullHeight * 0.48f, 110f, 260f) : 40f;
+            float width = Mathf.Max(180f, tr.x - bl.x);
+            float fullHeight = Mathf.Max(80f, tr.y - bl.y);
+            float maxHeight = Mathf.Clamp(fullHeight * 0.48f, 110f, 260f);
+            float height = Mathf.Min(st.DesiredHeight, maxHeight);
 
-            st.OverlayRt.localPosition = new Vector3((bl.x + tr.x) * 0.5f, bl.y + 6f, 0f);
+            st.OverlayRt.localPosition = new Vector3((bl.x + tr.x) * 0.5f, tr.y, 0f);
             st.OverlayRt.sizeDelta = new Vector2(width, height);
             st.OverlayRoot.transform.SetAsLastSibling();
         }
@@ -484,24 +426,15 @@ namespace TwilightReplay
             List<ReplayProjectedItem> items = ReplayLibrary.Instance.GetSingleLevelItems(
                 levelKey, "All", ReplaySortMode.FastestTime);
 
-            st.OverlayTitle.text = loc.Format("OVERLAY_TITLE_COUNT", items.Count);
-            UiUtil.EnsureFontForText(st.OverlayTitle);
-
-            st.ToggleButtonLabel.text = st.Expanded
-                ? loc.Get("OVERLAY_COLLAPSE")
-                : loc.Format("OVERLAY_EXPAND", items.Count);
-            UiUtil.EnsureFontForText(st.ToggleButtonLabel);
-
-            st.ScrollGo.SetActive(st.Expanded);
-            if (!st.Expanded)
-                return;
-
             // Clear old dynamic row objects (keep EmptyLabel).
             for (int i = st.ListContent.childCount - 1; i >= 0; i--)
             {
                 Transform child = st.ListContent.GetChild(i);
                 if (child != null && child.gameObject != st.EmptyLabel.gameObject)
+                {
+                    child.gameObject.SetActive(false);
                     Destroy(child.gameObject);
+                }
             }
 
             if (items.Count == 0)
@@ -509,68 +442,81 @@ namespace TwilightReplay
                 st.EmptyLabel.gameObject.SetActive(true);
                 st.EmptyLabel.text = loc.Get("OVERLAY_EMPTY");
                 UiUtil.EnsureFontForText(st.EmptyLabel);
+                st.DesiredHeight = 48f;
                 return;
             }
 
             st.EmptyLabel.gameObject.SetActive(false);
+            st.DesiredHeight = 12f + items.Count * 36f + (items.Count - 1) * 4f;
             for (int i = 0; i < items.Count; i++)
             {
                 ReplayProjectedItem item = items[i];
-                AddOverlayRow(st.ListContent, item, loc);
+                AddOverlayRow(st.ListContent, item);
             }
         }
 
-        private static void AddOverlayRow(RectTransform content, ReplayProjectedItem item, LocalizationService loc)
+        private static void AddOverlayRow(RectTransform content, ReplayProjectedItem item)
         {
-            var badges = "";
-            if (item.IsPbBadge)
-                badges += " [" + loc.Get("HUD_PB_BADGE") + "]";
-            if (!item.IsValid)
-                badges += " [" + loc.Get("HUD_INVALID_BADGE") + "]";
-
             string timeStr = TwrFormat.FormatDurationMs(item.DisplayDurationMs);
             string runner = !string.IsNullOrEmpty(item.PlayerName) ? item.PlayerName : "Player";
             string tag = !string.IsNullOrEmpty(item.CategoryKey) ? item.CategoryKey : "Any";
+            string statusStr = !item.IsValid ? "INVALID" : (item.IsPbBadge ? "PB" : "Valid");
 
             Color bg = item.IsValid
-                ? new Color(0.14f, 0.20f, 0.28f, 0.88f)
-                : new Color(0.30f, 0.12f, 0.14f, 0.88f);
+                ? new Color(1f, 1f, 1f, 0.22f)
+                : new Color(0.95f, 0.68f, 0.68f, 0.28f);
 
             TextMeshProUGUI lbl;
             Button btn = UiUtil.CreateStyledButton(
                 "ReplayRow",
                 content,
                 "",
-                15f,
+                16f,
                 bg,
-                Color.white,
+                Color.black,
                 out lbl,
                 TextAlignmentOptions.Left);
             lbl.gameObject.SetActive(false);
 
+            ColorBlock colors = btn.colors;
+            colors.normalColor = bg;
+            colors.highlightedColor = new Color(bg.r, bg.g, bg.b, 1f);
+            colors.pressedColor = new Color(bg.r, bg.g, bg.b, 1f);
+            colors.fadeDuration = 0.14f;
+            btn.colors = colors;
+            if (btn.targetGraphic != null)
+                btn.targetGraphic.CrossFadeColor(bg, 0f, true, true);
+
             var le = btn.gameObject.AddComponent<LayoutElement>();
-            le.minHeight = 32f;
-            le.preferredHeight = 32f;
+            le.minHeight = 36f;
+            le.preferredHeight = 36f;
+            le.flexibleHeight = 0f;
 
             var rowLayout = btn.gameObject.AddComponent<HorizontalLayoutGroup>();
-            rowLayout.padding = new RectOffset(8, 8, 2, 2);
-            rowLayout.spacing = 6f;
+            rowLayout.padding = new RectOffset(10, 10, 2, 2);
+            rowLayout.spacing = 8f;
             rowLayout.childAlignment = TextAnchor.MiddleLeft;
             rowLayout.childForceExpandWidth = false;
             rowLayout.childForceExpandHeight = true;
 
-            TextMeshProUGUI runnerText = UiUtil.CreateLabel("Runner", btn.transform, runner, 15f, Color.white, TextAlignmentOptions.Left, true);
+            TextMeshProUGUI runnerText = UiUtil.CreateLabel("Runner", btn.transform, runner, 18f,
+                Color.black, TextAlignmentOptions.Left, true);
             runnerText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
-            TextMeshProUGUI tagText = UiUtil.CreateLabel("Tag", btn.transform, tag + badges, 13f,
-                item.IsValid ? new Color(0.76f, 0.86f, 1f, 1f) : new Color(1f, 0.56f, 0.56f, 1f),
-                TextAlignmentOptions.Right);
-            tagText.gameObject.AddComponent<LayoutElement>().preferredWidth = 110f;
+            TextMeshProUGUI timeText = UiUtil.CreateLabel("Time", btn.transform, timeStr, 18f,
+                new Color(0.10f, 0.10f, 0.10f, 1f), TextAlignmentOptions.Right, true);
+            timeText.gameObject.AddComponent<LayoutElement>().preferredWidth = 104f;
 
-            TextMeshProUGUI timeText = UiUtil.CreateLabel("Time", btn.transform, timeStr, 15f,
-                new Color(1f, 0.90f, 0.55f, 1f),
-                TextAlignmentOptions.Right, true);
-            timeText.gameObject.AddComponent<LayoutElement>().preferredWidth = 92f;
+            TextMeshProUGUI tagText = UiUtil.CreateLabel("Tag", btn.transform, tag, 16f,
+                new Color(0.12f, 0.12f, 0.12f, 0.92f), TextAlignmentOptions.Center, true);
+            tagText.gameObject.AddComponent<LayoutElement>().preferredWidth = 88f;
+
+            Color statusColor = !item.IsValid
+                ? new Color(0.65f, 0.05f, 0.08f, 1f)
+                : (item.IsPbBadge ? new Color(0.04f, 0.42f, 0.14f, 1f) : new Color(0.14f, 0.24f, 0.16f, 0.95f));
+            TextMeshProUGUI statusText = UiUtil.CreateLabel("Status", btn.transform, statusStr, 16f,
+                statusColor, TextAlignmentOptions.Center, true);
+            statusText.gameObject.AddComponent<LayoutElement>().preferredWidth = 76f;
 
             ReplayProjectedItem captured = item;
             btn.onClick.AddListener(() =>

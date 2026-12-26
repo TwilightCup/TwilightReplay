@@ -390,8 +390,8 @@ namespace TwilightReplay
             btn.transition = Selectable.Transition.ColorTint;
             ColorBlock colors = btn.colors;
             colors.normalColor = normalBg;
-            colors.highlightedColor = Brighten(normalBg, 0.16f);
-            colors.pressedColor = Brighten(normalBg, 0.28f);
+            colors.highlightedColor = ShiftForState(normalBg, 0.16f);
+            colors.pressedColor = ShiftForState(normalBg, 0.28f);
             colors.disabledColor = new Color(normalBg.r, normalBg.g, normalBg.b, normalBg.a * 0.4f);
             colors.colorMultiplier = 1f;
             colors.fadeDuration = 0.08f;
@@ -407,6 +407,107 @@ namespace TwilightReplay
             Stretch(label.rectTransform, 8f, 2f, 8f, 2f);
 
             return btn;
+        }
+
+        /// <summary>
+        /// Creates a native-style translucent white button (black text) that turns fully
+        /// opaque white on hover/press, or a semi-transparent black button (white text)
+        /// when <paramref name="selected"/> is true.
+        /// </summary>
+        public static Button CreateNativeButton(
+            string name,
+            Transform parent,
+            string text,
+            float fontSize,
+            out TextMeshProUGUI label,
+            TextAlignmentOptions alignment = TextAlignmentOptions.Center,
+            bool bold = false,
+            bool selected = false,
+            float normalAlpha = 0.22f)
+        {
+            GameObject go = NewUiObject(name, parent);
+            var img = go.AddComponent<RawImage>();
+            img.texture = Texture2D.whiteTexture;
+            img.color = Color.white;
+
+            var btn = go.AddComponent<Button>();
+            btn.targetGraphic = img;
+            btn.transition = Selectable.Transition.ColorTint;
+
+            Navigation nav = btn.navigation;
+            nav.mode = Navigation.Mode.None;
+            btn.navigation = nav;
+
+            label = CreateLabel("Label", go.transform, text, fontSize, Color.white, alignment, bold);
+            Stretch(label.rectTransform, 8f, 2f, 8f, 2f);
+
+            ApplyNativeButtonState(btn, label, selected, true, normalAlpha);
+            return btn;
+        }
+
+        /// <summary>
+        /// Applies selected or unselected native button colors with an optional smooth crossfade.
+        /// </summary>
+        public static void ApplyNativeButtonState(
+            Button btn,
+            TextMeshProUGUI label,
+            bool selected,
+            bool instant,
+            float normalAlpha = 0.22f)
+        {
+            if (btn == null)
+                return;
+
+            const float fadeDuration = 0.14f;
+            ColorBlock colors = btn.colors;
+            Color targetBg;
+            Color targetFg;
+
+            if (selected)
+            {
+                targetBg = new Color(0f, 0f, 0f, 0.65f);
+                colors.normalColor = targetBg;
+                colors.highlightedColor = new Color(0f, 0f, 0f, 0.78f);
+                colors.pressedColor = new Color(0f, 0f, 0f, 0.86f);
+                colors.disabledColor = new Color(0f, 0f, 0f, 0.30f);
+                targetFg = Color.white;
+            }
+            else
+            {
+                targetBg = new Color(1f, 1f, 1f, normalAlpha);
+                colors.normalColor = targetBg;
+                colors.highlightedColor = new Color(1f, 1f, 1f, 1f);
+                colors.pressedColor = new Color(1f, 1f, 1f, 1f);
+                colors.disabledColor = new Color(1f, 1f, 1f, normalAlpha * 0.45f);
+                targetFg = Color.black;
+            }
+
+            colors.colorMultiplier = 1f;
+            colors.fadeDuration = fadeDuration;
+            btn.colors = colors;
+
+            if (instant && btn.targetGraphic != null)
+                btn.targetGraphic.CrossFadeColor(targetBg, 0f, true, true);
+
+            if (label != null)
+            {
+                if (instant)
+                {
+                    // Set vertex color directly so SetActive(false/true) never resets text to white.
+                    label.color = targetFg;
+                    label.CrossFadeColor(Color.white, 0f, true, true);
+                }
+                else
+                {
+                    if (label.color != Color.white)
+                    {
+                        Color prev = label.color;
+                        label.color = Color.white;
+                        label.CrossFadeColor(prev, 0f, true, true);
+                    }
+                    label.CrossFadeColor(targetFg, fadeDuration, true, true);
+                }
+            }
         }
 
         /// <summary>
@@ -555,8 +656,8 @@ namespace TwilightReplay
                 return;
             ColorBlock colors = btn.colors;
             colors.normalColor = normalBg;
-            colors.highlightedColor = Brighten(normalBg, 0.16f);
-            colors.pressedColor = Brighten(normalBg, 0.28f);
+            colors.highlightedColor = ShiftForState(normalBg, 0.16f);
+            colors.pressedColor = ShiftForState(normalBg, 0.28f);
             btn.colors = colors;
         }
 
@@ -571,6 +672,21 @@ namespace TwilightReplay
             if (DateTime.TryParse(createdUtc, out dt))
                 return dt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
             return createdUtc.Length > 16 ? createdUtc.Substring(0, 16) : createdUtc;
+        }
+
+        private static Color ShiftForState(Color c, float amount)
+        {
+            float lum = 0.299f * c.r + 0.587f * c.g + 0.114f * c.b;
+            if (lum > 0.65f)
+            {
+                float d = amount * 0.65f;
+                return new Color(
+                    Mathf.Clamp01(c.r - d),
+                    Mathf.Clamp01(c.g - d),
+                    Mathf.Clamp01(c.b - d),
+                    Mathf.Clamp01(c.a + (amount * 0.25f)));
+            }
+            return Brighten(c, amount);
         }
 
         private static Color Brighten(Color c, float amount)

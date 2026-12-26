@@ -55,7 +55,27 @@ namespace TwilightReplay
         private Button _confirmDeleteBtn;
         private Button _cancelDeleteBtn;
 
-        private readonly List<Button> _rowButtons = new List<Button>();
+        private struct SidebarButtonVisual
+        {
+            public Button Button;
+            public TextMeshProUGUI Label;
+            public bool IsSingleLevel;
+            public ReplayBrowseCategory Category;
+            public string LevelKey;
+        }
+
+        private struct RowVisual
+        {
+            public Button Button;
+            public TextMeshProUGUI Runner;
+            public TextMeshProUGUI Time;
+            public TextMeshProUGUI Tag;
+            public TextMeshProUGUI Date;
+            public TextMeshProUGUI Status;
+        }
+
+        private readonly List<SidebarButtonVisual> _sidebarButtons = new List<SidebarButtonVisual>();
+        private readonly List<RowVisual> _rows = new List<RowVisual>();
 
         private void Awake()
         {
@@ -143,22 +163,17 @@ namespace TwilightReplay
             RectTransform root = GetComponent<RectTransform>();
             UiUtil.Stretch(root);
 
-            // Card container
+            // Root layout container (transparent over HFF's native blurred menu backdrop)
             GameObject card = UiUtil.NewUiObject("Card", transform);
             RectTransform cardRt = card.GetComponent<RectTransform>();
-            cardRt.anchorMin = new Vector2(0.04f, 0.06f);
+            cardRt.anchorMin = new Vector2(0.04f, 0.08f);
             cardRt.anchorMax = new Vector2(0.96f, 0.94f);
             cardRt.offsetMin = Vector2.zero;
             cardRt.offsetMax = Vector2.zero;
 
-            var cardBg = card.AddComponent<RawImage>();
-            cardBg.texture = Texture2D.whiteTexture;
-            cardBg.color = new Color(0.05f, 0.07f, 0.11f, 0.88f);
-            cardBg.raycastTarget = true;
-
             var cardVlg = card.AddComponent<VerticalLayoutGroup>();
-            cardVlg.padding = new RectOffset(14, 14, 12, 12);
-            cardVlg.spacing = 8f;
+            cardVlg.padding = new RectOffset(8, 8, 4, 4);
+            cardVlg.spacing = 10f;
             cardVlg.childAlignment = TextAnchor.UpperCenter;
             cardVlg.childForceExpandWidth = true;
             cardVlg.childForceExpandHeight = false;
@@ -172,8 +187,8 @@ namespace TwilightReplay
         {
             GameObject bar = UiUtil.NewUiObject("HeaderBar", parent);
             var barLe = bar.AddComponent<LayoutElement>();
-            barLe.minHeight = 40f;
-            barLe.preferredHeight = 40f;
+            barLe.minHeight = 46f;
+            barLe.preferredHeight = 46f;
             barLe.flexibleHeight = 0f;
 
             var hlg = bar.AddComponent<HorizontalLayoutGroup>();
@@ -182,33 +197,28 @@ namespace TwilightReplay
             hlg.childForceExpandWidth = false;
             hlg.childForceExpandHeight = true;
 
-            TextMeshProUGUI titleText = UiUtil.CreateLabel("Title", bar.transform, "Replays", 30f, Color.white, TextAlignmentOptions.Left, true);
+            TextMeshProUGUI titleText = UiUtil.CreateLabel("Title", bar.transform, "Replays", 38f, Color.white, TextAlignmentOptions.Left, false);
             titleText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
-            Button tagBtn = UiUtil.CreateStyledButton("TagFilterBtn", bar.transform, "", 16f,
-                new Color(0.16f, 0.22f, 0.30f, 0.95f), Color.white, out _tagFilterLabel);
+            Button tagBtn = UiUtil.CreateNativeButton("TagFilterBtn", bar.transform, "", 19f, out _tagFilterLabel, TextAlignmentOptions.Center, true);
             tagBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 175f;
             tagBtn.onClick.AddListener(CycleTagFilter);
 
-            Button sortBtn = UiUtil.CreateStyledButton("SortBtn", bar.transform, "", 16f,
-                new Color(0.16f, 0.22f, 0.30f, 0.95f), Color.white, out _sortLabel);
+            Button sortBtn = UiUtil.CreateNativeButton("SortBtn", bar.transform, "", 19f, out _sortLabel, TextAlignmentOptions.Center, true);
             sortBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 170f;
             sortBtn.onClick.AddListener(ToggleSortMode);
 
             TextMeshProUGUI unusedLabel;
-            Button openBtn = UiUtil.CreateStyledButton("OpenFolderBtn", bar.transform, "Open Folder", 16f,
-                new Color(0.18f, 0.24f, 0.32f, 0.95f), Color.white, out unusedLabel);
-            openBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 136f;
+            Button openBtn = UiUtil.CreateNativeButton("OpenFolderBtn", bar.transform, "Open Folder", 19f, out unusedLabel, TextAlignmentOptions.Center, true);
+            openBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 140f;
             openBtn.onClick.AddListener(OnOpenFolderClicked);
 
-            Button refreshBtn = UiUtil.CreateStyledButton("RefreshBtn", bar.transform, "Refresh", 16f,
-                new Color(0.18f, 0.24f, 0.32f, 0.95f), Color.white, out unusedLabel);
-            refreshBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 104f;
+            Button refreshBtn = UiUtil.CreateNativeButton("RefreshBtn", bar.transform, "Refresh", 19f, out unusedLabel, TextAlignmentOptions.Center, true);
+            refreshBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 108f;
             refreshBtn.onClick.AddListener(OnRefreshClicked);
 
-            Button backBtn = UiUtil.CreateStyledButton("BackBtn", bar.transform, "Back", 16f,
-                new Color(0.28f, 0.20f, 0.22f, 0.95f), Color.white, out unusedLabel);
-            backBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 96f;
+            Button backBtn = UiUtil.CreateNativeButton("BackBtn", bar.transform, "Back", 19f, out unusedLabel, TextAlignmentOptions.Center, true);
+            backBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 98f;
             backBtn.onClick.AddListener(OnBack);
         }
 
@@ -228,7 +238,7 @@ namespace TwilightReplay
             ScrollRect catScroll = UiUtil.CreateVerticalScrollView(
                 "CategoriesScroll",
                 body.transform,
-                new Color(0f, 0f, 0f, 0.30f),
+                new Color(0f, 0f, 0f, 0.22f),
                 4f,
                 new RectOffset(6, 6, 6, 6),
                 out _categoryContent);
@@ -251,14 +261,14 @@ namespace TwilightReplay
             ScrollRect listScroll = UiUtil.CreateVerticalScrollView(
                 "ReplayListScroll",
                 rightCol.transform,
-                new Color(0f, 0f, 0f, 0.26f),
+                new Color(0f, 0f, 0f, 0.22f),
                 3f,
                 new RectOffset(4, 4, 4, 4),
                 out _listContent);
             listScroll.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
 
             _emptyListText = UiUtil.CreateLabel("EmptyText", _listContent, "", 18f,
-                new Color(0.75f, 0.80f, 0.88f, 0.85f), TextAlignmentOptions.Center);
+                new Color(1f, 1f, 1f, 0.72f), TextAlignmentOptions.Center);
             _emptyListText.gameObject.AddComponent<LayoutElement>().preferredHeight = 60f;
 
             BuildDetailAndActions(rightCol.transform);
@@ -269,7 +279,7 @@ namespace TwilightReplay
             GameObject hdr = UiUtil.NewUiObject("ListHeader", parent);
             var bg = hdr.AddComponent<RawImage>();
             bg.texture = Texture2D.whiteTexture;
-            bg.color = new Color(0.12f, 0.16f, 0.22f, 0.90f);
+            bg.color = new Color(0f, 0f, 0f, 0.42f);
             bg.raycastTarget = false;
 
             var le = hdr.AddComponent<LayoutElement>();
@@ -284,7 +294,7 @@ namespace TwilightReplay
             hlg.childForceExpandWidth = false;
             hlg.childForceExpandHeight = true;
 
-            Color hdrColor = new Color(0.78f, 0.86f, 0.96f, 1f);
+            Color hdrColor = new Color(1f, 1f, 1f, 0.90f);
             TextMeshProUGUI colRunner = UiUtil.CreateLabel("ColRunner", hdr.transform, "Runner", 15f, hdrColor, TextAlignmentOptions.Left, true);
             colRunner.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
@@ -306,7 +316,7 @@ namespace TwilightReplay
             GameObject box = UiUtil.NewUiObject("DetailBox", parent);
             var bg = box.AddComponent<RawImage>();
             bg.texture = Texture2D.whiteTexture;
-            bg.color = new Color(0.08f, 0.11f, 0.16f, 0.92f);
+            bg.color = new Color(0f, 0f, 0f, 0.36f);
             bg.raycastTarget = false;
 
             var boxLe = box.AddComponent<LayoutElement>();
@@ -322,7 +332,7 @@ namespace TwilightReplay
             vlg.childForceExpandHeight = false;
 
             _detailText = UiUtil.CreateLabel("DetailText", box.transform, "", 15f,
-                new Color(0.90f, 0.94f, 0.99f, 1f), TextAlignmentOptions.TopLeft);
+                new Color(1f, 1f, 1f, 0.92f), TextAlignmentOptions.TopLeft);
             _detailText.enableWordWrapping = true;
             var detLe = _detailText.gameObject.AddComponent<LayoutElement>();
             detLe.minHeight = 40f;
@@ -341,18 +351,15 @@ namespace TwilightReplay
             hlg.childForceExpandHeight = true;
 
             TextMeshProUGUI unusedLabel;
-            _playBtn = UiUtil.CreateStyledButton("PlayBtn", actionRow.transform, "Play", 16f,
-                new Color(0.18f, 0.48f, 0.78f, 0.96f), Color.white, out unusedLabel, TextAlignmentOptions.Center, true);
+            _playBtn = UiUtil.CreateNativeButton("PlayBtn", actionRow.transform, "Play", 19f, out unusedLabel, TextAlignmentOptions.Center, true);
             _playBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 116f;
             _playBtn.onClick.AddListener(OnPlayClicked);
 
-            _exportBtn = UiUtil.CreateStyledButton("ExportBtn", actionRow.transform, "Export Single Level", 15f,
-                new Color(0.20f, 0.42f, 0.34f, 0.95f), Color.white, out unusedLabel);
-            _exportBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 176f;
+            _exportBtn = UiUtil.CreateNativeButton("ExportBtn", actionRow.transform, "Export", 18f, out unusedLabel, TextAlignmentOptions.Center, true);
+            _exportBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 112f;
             _exportBtn.onClick.AddListener(OnExportClicked);
 
-            _deleteBtn = UiUtil.CreateStyledButton("DeleteBtn", actionRow.transform, "Delete", 15f,
-                new Color(0.50f, 0.18f, 0.18f, 0.95f), Color.white, out unusedLabel);
+            _deleteBtn = UiUtil.CreateNativeButton("DeleteBtn", actionRow.transform, "Delete", 18f, out unusedLabel, TextAlignmentOptions.Center, true);
             _deleteBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 104f;
             _deleteBtn.onClick.AddListener(() =>
             {
@@ -360,13 +367,12 @@ namespace TwilightReplay
                 UpdateActionBar();
             });
 
-            _confirmDeleteBtn = UiUtil.CreateStyledButton("ConfirmDeleteBtn", actionRow.transform, "Confirm Delete", 15f,
-                new Color(0.72f, 0.16f, 0.16f, 0.98f), Color.white, out unusedLabel, TextAlignmentOptions.Center, true);
+            _confirmDeleteBtn = UiUtil.CreateStyledButton("ConfirmDeleteBtn", actionRow.transform, "Confirm Delete", 17f,
+                new Color(0.76f, 0.16f, 0.18f, 0.94f), Color.white, out unusedLabel, TextAlignmentOptions.Center, true);
             _confirmDeleteBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 148f;
             _confirmDeleteBtn.onClick.AddListener(OnConfirmDeleteClicked);
 
-            _cancelDeleteBtn = UiUtil.CreateStyledButton("CancelDeleteBtn", actionRow.transform, "Cancel", 15f,
-                new Color(0.24f, 0.28f, 0.34f, 0.95f), Color.white, out unusedLabel);
+            _cancelDeleteBtn = UiUtil.CreateNativeButton("CancelDeleteBtn", actionRow.transform, "Cancel", 18f, out unusedLabel, TextAlignmentOptions.Center, true);
             _cancelDeleteBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 100f;
             _cancelDeleteBtn.onClick.AddListener(() =>
             {
@@ -375,7 +381,7 @@ namespace TwilightReplay
             });
 
             _statusText = UiUtil.CreateLabel("StatusText", actionRow.transform, "", 14f,
-                new Color(1f, 0.88f, 0.55f, 1f), TextAlignmentOptions.Right);
+                new Color(1f, 0.90f, 0.55f, 1f), TextAlignmentOptions.Right);
             _statusText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
         }
 
@@ -417,6 +423,7 @@ namespace TwilightReplay
                 childGo.SetActive(false);
                 Destroy(childGo);
             }
+            _sidebarButtons.Clear();
 
             ReplayLibrary lib = ReplayLibrary.Instance;
 
@@ -427,13 +434,15 @@ namespace TwilightReplay
                 int count = lib.GetCategoryCount(cat);
                 bool active = !_viewingSingleLevel && _activeCategory == cat;
                 string label = GetCategoryDisplayName(cat) + "  (" + count + ")";
-                AddSidebarButton(label, active, () =>
+                AddSidebarButton(label, active, false, cat, null, () =>
                 {
                     _viewingSingleLevel = false;
                     _activeCategory = cat;
                     _confirmDeleteOpen = false;
                     _selectedIndex = -1;
-                    RebuildAll();
+                    UpdateSidebarHighlights();
+                    RebuildReplayList();
+                    UpdateActionBar();
                 });
             }
 
@@ -442,7 +451,7 @@ namespace TwilightReplay
             if (levels.Count == 0)
             {
                 TextMeshProUGUI empty = UiUtil.CreateLabel("EmptyIl", _categoryContent,
-                    "No single-level replays available yet.", 14f, new Color(0.72f, 0.78f, 0.86f, 0.80f));
+                    "No single-level replays available yet.", 14f, new Color(1f, 1f, 1f, 0.65f));
                 empty.enableWordWrapping = true;
                 empty.gameObject.AddComponent<LayoutElement>().preferredHeight = 40f;
             }
@@ -455,13 +464,15 @@ namespace TwilightReplay
                                   string.Equals(_activeLevelKey, entry.LevelKey, StringComparison.OrdinalIgnoreCase);
                     string label = entry.DisplayName + "  (" + entry.Count + ")";
                     string capturedKey = entry.LevelKey;
-                    AddSidebarButton(label, active, () =>
+                    AddSidebarButton(label, active, true, ReplayBrowseCategory.SingleLevel, capturedKey, () =>
                     {
                         _viewingSingleLevel = true;
                         _activeLevelKey = capturedKey;
                         _confirmDeleteOpen = false;
                         _selectedIndex = -1;
-                        RebuildAll();
+                        UpdateSidebarHighlights();
+                        RebuildReplayList();
+                        UpdateActionBar();
                     });
                 }
             }
@@ -470,20 +481,43 @@ namespace TwilightReplay
         private void AddSidebarHeader(string text)
         {
             TextMeshProUGUI hdr = UiUtil.CreateLabel("CatSection", _categoryContent, text, 14f,
-                new Color(0.68f, 0.82f, 0.98f, 1f), TextAlignmentOptions.Left, true);
+                new Color(1f, 1f, 1f, 0.86f), TextAlignmentOptions.Left, true);
             hdr.gameObject.AddComponent<LayoutElement>().preferredHeight = 26f;
         }
 
-        private void AddSidebarButton(string text, bool active, Action onClick)
+        private void AddSidebarButton(
+            string text,
+            bool active,
+            bool isSingleLevel,
+            ReplayBrowseCategory category,
+            string levelKey,
+            Action onClick)
         {
-            Color bg = active
-                ? new Color(0.20f, 0.48f, 0.78f, 0.95f)
-                : new Color(0.14f, 0.18f, 0.24f, 0.86f);
             TextMeshProUGUI lbl;
-            Button btn = UiUtil.CreateStyledButton("CatBtn", _categoryContent, text, 15f, bg,
-                Color.white, out lbl, TextAlignmentOptions.Left, active);
+            Button btn = UiUtil.CreateNativeButton("CatBtn", _categoryContent, text, 18f,
+                out lbl, TextAlignmentOptions.Left, true, active);
             btn.gameObject.AddComponent<LayoutElement>().preferredHeight = 32f;
             btn.onClick.AddListener(() => onClick());
+            _sidebarButtons.Add(new SidebarButtonVisual
+            {
+                Button = btn,
+                Label = lbl,
+                IsSingleLevel = isSingleLevel,
+                Category = category,
+                LevelKey = levelKey
+            });
+        }
+
+        private void UpdateSidebarHighlights()
+        {
+            for (int i = 0; i < _sidebarButtons.Count; i++)
+            {
+                SidebarButtonVisual sb = _sidebarButtons[i];
+                bool active = sb.IsSingleLevel
+                    ? (_viewingSingleLevel && string.Equals(_activeLevelKey, sb.LevelKey, StringComparison.OrdinalIgnoreCase))
+                    : (!_viewingSingleLevel && _activeCategory == sb.Category);
+                UiUtil.ApplyNativeButtonState(sb.Button, sb.Label, active, false);
+            }
         }
 
         private void RebuildReplayList()
@@ -497,7 +531,7 @@ namespace TwilightReplay
                     Destroy(child.gameObject);
                 }
             }
-            _rowButtons.Clear();
+            _rows.Clear();
 
             ReplayLibrary lib = ReplayLibrary.Instance;
 
@@ -521,12 +555,11 @@ namespace TwilightReplay
             {
                 ReplayProjectedItem item = _currentItems[i];
                 bool selected = (i == _selectedIndex);
-                Button rowBtn = CreateReplayRow(item, i, selected);
-                _rowButtons.Add(rowBtn);
+                _rows.Add(CreateReplayRow(item, i, selected));
             }
         }
 
-        private Button CreateReplayRow(ReplayProjectedItem item, int index, bool selected)
+        private RowVisual CreateReplayRow(ReplayProjectedItem item, int index, bool selected)
         {
             Color bg = GetRowColor(item, selected);
             TextMeshProUGUI dummy;
@@ -546,48 +579,44 @@ namespace TwilightReplay
             hlg.childForceExpandHeight = true;
 
             string runner = !string.IsNullOrEmpty(item.PlayerName) ? item.PlayerName : "Player";
-            TextMeshProUGUI runnerLbl = UiUtil.CreateLabel("Runner", btn.transform, runner, 15f, Color.white, TextAlignmentOptions.Left, true);
+            TextMeshProUGUI runnerLbl = UiUtil.CreateLabel("Runner", btn.transform, runner, 18f,
+                Color.white, TextAlignmentOptions.Left, true);
             runnerLbl.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
             string timeStr = TwrFormat.FormatDurationMs(item.DisplayDurationMs);
-            TextMeshProUGUI timeLbl = UiUtil.CreateLabel("Time", btn.transform, timeStr, 15f,
-                new Color(1f, 0.90f, 0.55f, 1f), TextAlignmentOptions.Right, true);
+            TextMeshProUGUI timeLbl = UiUtil.CreateLabel("Time", btn.transform, timeStr, 18f,
+                Color.white, TextAlignmentOptions.Right, true);
             timeLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 115f;
 
             string tagStr = !string.IsNullOrEmpty(item.CategoryKey) ? item.CategoryKey : "Any";
-            TextMeshProUGUI tagLbl = UiUtil.CreateLabel("Tag", btn.transform, tagStr, 14f,
-                new Color(0.80f, 0.88f, 1f, 1f), TextAlignmentOptions.Center);
+            TextMeshProUGUI tagLbl = UiUtil.CreateLabel("Tag", btn.transform, tagStr, 16f,
+                Color.white, TextAlignmentOptions.Center, true);
             tagLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 120f;
 
             string dateStr = UiUtil.FormatDateShort(item.CreatedUtc);
-            TextMeshProUGUI dateLbl = UiUtil.CreateLabel("Date", btn.transform, dateStr, 13f,
-                new Color(0.76f, 0.82f, 0.90f, 1f), TextAlignmentOptions.Center);
+            TextMeshProUGUI dateLbl = UiUtil.CreateLabel("Date", btn.transform, dateStr, 15f,
+                Color.white, TextAlignmentOptions.Center, true);
             dateLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 155f;
 
-            string statusStr;
-            Color statusColor;
-            if (!item.IsValid)
-            {
-                statusStr = "INVALID";
-                statusColor = new Color(1f, 0.45f, 0.45f, 1f);
-            }
-            else if (item.IsPbBadge)
-            {
-                statusStr = "PB";
-                statusColor = new Color(0.45f, 1f, 0.60f, 1f);
-            }
-            else
-            {
-                statusStr = "Valid";
-                statusColor = new Color(0.72f, 0.88f, 0.78f, 0.90f);
-            }
-
-            TextMeshProUGUI statusLbl = UiUtil.CreateLabel("Status", btn.transform, statusStr, 14f, statusColor, TextAlignmentOptions.Center, true);
+            string statusStr = !item.IsValid ? "INVALID" : (item.IsPbBadge ? "PB" : "Valid");
+            TextMeshProUGUI statusLbl = UiUtil.CreateLabel("Status", btn.transform, statusStr, 16f,
+                Color.white, TextAlignmentOptions.Center, true);
             statusLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 115f;
+
+            var visual = new RowVisual
+            {
+                Button = btn,
+                Runner = runnerLbl,
+                Time = timeLbl,
+                Tag = tagLbl,
+                Date = dateLbl,
+                Status = statusLbl
+            };
+            ApplyRowColors(visual, item, selected, true);
 
             int capturedIdx = index;
             btn.onClick.AddListener(() => OnRowClicked(capturedIdx));
-            return btn;
+            return visual;
         }
 
         private void OnRowClicked(int index)
@@ -608,9 +637,63 @@ namespace TwilightReplay
 
         private void UpdateRowHighlights()
         {
-            for (int i = 0; i < _rowButtons.Count && i < _currentItems.Count; i++)
+            for (int i = 0; i < _rows.Count && i < _currentItems.Count; i++)
             {
-                UiUtil.SetButtonColor(_rowButtons[i], GetRowColor(_currentItems[i], i == _selectedIndex));
+                ApplyRowColors(_rows[i], _currentItems[i], i == _selectedIndex, false);
+            }
+        }
+
+        private static void ApplyRowColors(RowVisual row, ReplayProjectedItem item, bool selected, bool instant)
+        {
+            const float fadeDuration = 0.14f;
+            float dur = instant ? 0f : fadeDuration;
+
+            Color bg = GetRowColor(item, selected);
+            if (row.Button != null)
+            {
+                ColorBlock colors = row.Button.colors;
+                colors.normalColor = bg;
+                if (selected)
+                {
+                    colors.highlightedColor = new Color(0f, 0f, 0f, 0.78f);
+                    colors.pressedColor = new Color(0f, 0f, 0f, 0.86f);
+                }
+                else
+                {
+                    colors.highlightedColor = new Color(bg.r, bg.g, bg.b, 1f);
+                    colors.pressedColor = new Color(bg.r, bg.g, bg.b, 1f);
+                }
+                colors.fadeDuration = fadeDuration;
+                row.Button.colors = colors;
+                if (instant && row.Button.targetGraphic != null)
+                    row.Button.targetGraphic.CrossFadeColor(bg, 0f, true, true);
+            }
+
+            if (selected)
+            {
+                row.Runner.CrossFadeColor(Color.white, dur, true, true);
+                row.Time.CrossFadeColor(new Color(1f, 0.90f, 0.55f, 1f), dur, true, true);
+                row.Tag.CrossFadeColor(new Color(0.88f, 0.90f, 0.94f, 1f), dur, true, true);
+                row.Date.CrossFadeColor(new Color(0.78f, 0.82f, 0.88f, 1f), dur, true, true);
+                if (!item.IsValid)
+                    row.Status.CrossFadeColor(new Color(1f, 0.45f, 0.45f, 1f), dur, true, true);
+                else if (item.IsPbBadge)
+                    row.Status.CrossFadeColor(new Color(0.45f, 1f, 0.60f, 1f), dur, true, true);
+                else
+                    row.Status.CrossFadeColor(new Color(0.80f, 0.92f, 0.84f, 1f), dur, true, true);
+            }
+            else
+            {
+                row.Runner.CrossFadeColor(Color.black, dur, true, true);
+                row.Time.CrossFadeColor(new Color(0.10f, 0.10f, 0.10f, 1f), dur, true, true);
+                row.Tag.CrossFadeColor(new Color(0.12f, 0.12f, 0.12f, 0.92f), dur, true, true);
+                row.Date.CrossFadeColor(new Color(0.15f, 0.15f, 0.15f, 0.88f), dur, true, true);
+                if (!item.IsValid)
+                    row.Status.CrossFadeColor(new Color(0.65f, 0.05f, 0.08f, 1f), dur, true, true);
+                else if (item.IsPbBadge)
+                    row.Status.CrossFadeColor(new Color(0.04f, 0.42f, 0.14f, 1f), dur, true, true);
+                else
+                    row.Status.CrossFadeColor(new Color(0.14f, 0.24f, 0.16f, 0.95f), dur, true, true);
             }
         }
 
@@ -773,10 +856,10 @@ namespace TwilightReplay
         private static Color GetRowColor(ReplayProjectedItem item, bool selected)
         {
             if (selected)
-                return new Color(0.22f, 0.44f, 0.72f, 0.94f);
+                return new Color(0f, 0f, 0f, 0.65f);
             if (!item.IsValid)
-                return new Color(0.26f, 0.11f, 0.13f, 0.80f);
-            return new Color(0.11f, 0.15f, 0.21f, 0.80f);
+                return new Color(0.95f, 0.68f, 0.68f, 0.28f);
+            return new Color(1f, 1f, 1f, 0.22f);
         }
 
         private static string GetCategoryDisplayName(ReplayBrowseCategory cat)
