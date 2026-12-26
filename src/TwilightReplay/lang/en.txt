@@ -54,7 +54,6 @@ HUD_EXIT_TOOLTIP:Exit replay playback (ESC)
 HUD_FRAME_COUNTER:Frame {0}/{1}
 HUD_SEGMENT_BADGE:Seg {0}/{1}
 HUD_MARKER_TOOLTIP:Jump to {0} ({1})
-HUD_HIDE_HINT:Press {0} to toggle HUD
 HUD_FREECAM_HINT:WASD Move | Q/Z Up/Down | Shift Boost | RMB Look | Scroll Speed
 HUD_ORBIT_HINT:RMB Drag Orbit | Scroll Zoom
 HUD_PAUSED_BADGE:PAUSED
@@ -62,7 +61,6 @@ HUD_INVALID_BADGE:INVALID
 HUD_PB_BADGE:PB
 HUD_RUNNER_PREFIX:Runner
 HUD_LOADING_LEVEL:Loading level...
-HUD_FREECAM_SPEED:Fly {0}
 
 # ESC exit confirmation dialog
 EXIT_DIALOG_TITLE:Exit Replay?

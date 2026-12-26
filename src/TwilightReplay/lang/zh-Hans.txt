@@ -54,7 +54,6 @@ HUD_EXIT_TOOLTIP:退出回放 (ESC)
 HUD_FRAME_COUNTER:帧 {0}/{1}
 HUD_SEGMENT_BADGE:分段 {0}/{1}
 HUD_MARKER_TOOLTIP:跳转到 {0} ({1})
-HUD_HIDE_HINT:按 {0} 切换控制栏
 HUD_FREECAM_HINT:WASD 移动 | Q/Z 上下 | Shift 加速 | 右键转动视角 | 滚轮调速
 HUD_ORBIT_HINT:右键拖动环绕 | 滚轮缩放
 HUD_PAUSED_BADGE:已暂停
@@ -62,7 +61,6 @@ HUD_INVALID_BADGE:无效
 HUD_PB_BADGE:PB
 HUD_RUNNER_PREFIX:玩家
 HUD_LOADING_LEVEL:正在加载关卡...
-HUD_FREECAM_SPEED:飞行 {0}
 
 # ESC exit confirmation dialog
 EXIT_DIALOG_TITLE:退出回放？

@@ -16,7 +16,6 @@ namespace TwilightReplay
         private GUIStyle _infoLeft;
         private GUIStyle _infoRight;
         private GUIStyle _badge;
-        private GUIStyle _small;
         private GUIStyle _tooltip;
         private GUIStyle _button;
         private GUIStyle _buttonActive;
@@ -276,7 +275,6 @@ namespace TwilightReplay
 
         private void DrawControlsRow(Rect rect, ReplayPlaybackManager pm, LocalizationService loc)
         {
-            SettingsModel s = ConfigService.Instance != null ? ConfigService.Instance.Settings : null;
             float curX = rect.x;
             float h = rect.height - 4f;
             float y = rect.y + 2f;
@@ -317,30 +315,16 @@ namespace TwilightReplay
 
             // Camera mode toggle
             string camName = GetCameraModeLabel(pm.CameraMode, loc);
-            if (pm.CameraMode == ReplayCameraMode.Freecam)
-                camName = camName + " (" + loc.Format("HUD_FREECAM_SPEED", pm.FreecamSpeed.ToString("0.#")) + ")";
-
-            float camW = pm.CameraMode == ReplayCameraMode.Freecam ? 156f : 108f;
+            float camW = 108f;
             var camRect = new Rect(curX, y, camW, h);
             if (GUI.Button(camRect, camName, _button))
                 pm.CycleCameraMode();
-            curX += camW + (gap * 2f);
 
             // Exit button anchored right
             float exitW = 74f;
             var exitRect = new Rect(rect.xMax - exitW, y, exitW, h);
             if (GUI.Button(exitRect, loc.Get("HUD_EXIT"), _exitButton))
                 pm.OpenExitConfirm();
-
-            // Subtle hide HUD hint between camera button and exit button if space permits.
-            float hintAvail = exitRect.x - curX - 10f;
-            if (hintAvail >= 110f)
-            {
-                string toggleKey = s != null ? s.KeyToggleHud.ToString() : "H";
-                string hint = loc.Format("HUD_HIDE_HINT", toggleKey);
-                var hintRect = new Rect(curX, y, hintAvail, h);
-                GUI.Label(hintRect, hint, _small);
-            }
         }
 
         private void DrawExitConfirmDialog(ReplayPlaybackManager pm)
@@ -462,15 +446,6 @@ namespace TwilightReplay
                 fontStyle = FontStyle.Bold,
                 alignment = TextAnchor.MiddleCenter
             };
-
-            _small = new GUIStyle(GUI.skin.label)
-            {
-                font = _font,
-                fontSize = 11,
-                alignment = TextAnchor.MiddleLeft,
-                wordWrap = false
-            };
-            _small.normal.textColor = new Color(0.75f, 0.80f, 0.88f, 0.85f);
 
             _tooltip = new GUIStyle(GUI.skin.label)
             {
