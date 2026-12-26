@@ -70,6 +70,7 @@ namespace TwilightReplay
         private bool _hudVisible = true;
         private bool _exitConfirmOpen;
         private bool _loadingSegment;
+        private string _lastLoadError;
         private int _pendingStartLocalFrame;
         private bool _playerScopeMatchedThisTick;
         private bool _forceApplyStateNextTick;
@@ -182,6 +183,11 @@ namespace TwilightReplay
         public bool IsLoadingSegment
         {
             get { return _loadingSegment; }
+        }
+
+        public string LastLoadError
+        {
+            get { return _lastLoadError; }
         }
 
         /// <summary>
@@ -335,6 +341,7 @@ namespace TwilightReplay
             _isPaused = false;
             _hudVisible = true;
             _exitConfirmOpen = false;
+            _lastLoadError = null;
             CurrentInputSnapshot = null;
             _cameraController.ResetMode();
 
@@ -345,7 +352,12 @@ namespace TwilightReplay
                     "Play[StartML] id={0} segs={1} totalFrames={2} dur={3} fixedDt={4:0.0000}",
                     entry.ShortId, count, TotalGlobalFrames, TwrFormat.FormatDurationMs(TotalDurationMs), _fixedDeltaTime));
             }
-            return LoadSegmentAtFrame(0, 0, out error);
+            if (!LoadSegmentAtFrame(0, 0, out error))
+            {
+                Stop(false);
+                return false;
+            }
+            return true;
         }
 
         /// <summary>
@@ -394,6 +406,7 @@ namespace TwilightReplay
             _isPaused = false;
             _hudVisible = true;
             _exitConfirmOpen = false;
+            _lastLoadError = null;
             CurrentInputSnapshot = null;
             _cameraController.ResetMode();
 
@@ -404,7 +417,12 @@ namespace TwilightReplay
                     "Play[StartIL] id={0} seg={1} level={2} frames={3} dur={4} fixedDt={5:0.0000}",
                     entry.ShortId, segmentIndex, seg.levelKey ?? "?", frameCount, TwrFormat.FormatDurationMs(TotalDurationMs), _fixedDeltaTime));
             }
-            return LoadSegmentAtFrame(0, 0, out error);
+            if (!LoadSegmentAtFrame(0, 0, out error))
+            {
+                Stop(false);
+                return false;
+            }
+            return true;
         }
 
         /// <summary>
@@ -438,6 +456,7 @@ namespace TwilightReplay
             CurrentInputSnapshot = null;
             PointerOverHud = false;
             _loadingSegment = false;
+            _lastLoadError = null;
             _exitConfirmOpen = false;
             _isPaused = false;
             IsPlaying = false;
@@ -542,7 +561,7 @@ namespace TwilightReplay
         /// </summary>
         public void SeekGlobalFrame(int globalFrame)
         {
-            if (!IsPlaying || _playbackSegments.Count == 0)
+            if (!IsPlaying || _loadingSegment || _playbackSegments.Count == 0)
                 return;
 
             int maxGlobal = Math.Max(0, TotalGlobalFrames - 1);
@@ -562,7 +581,7 @@ namespace TwilightReplay
                 }
             }
 
-            if (targetIdx == _playbackPosIndex && !_loadingSegment && _activePayload != null)
+            if (targetIdx == _playbackPosIndex && _activePayload != null)
             {
                 bool debug = ReplayLog.IsDebugEnabled;
                 long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
@@ -573,13 +592,14 @@ namespace TwilightReplay
                 _localFrameInt = targetLocal;
                 _localFrameFrac = 0f;
                 _lastPlayedFrameInt = targetLocal;
+                _lastLoadError = null;
                 _forceApplyStateNextTick = true;
                 ForceRenderAllScopesImmediate();
 
                 if (debug)
                 {
                     ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
-                        "Perf[PlaySeek] mode=local globalFrame={0} localFrame={1} cost={2:0.2}ms",
+                        "Perf[PlaySeek] mode=local globalFrame={0} localFrame={1} cost={2:F2}ms",
                         clamped, targetLocal, ReplayLog.TicksToMs(Stopwatch.GetTimestamp() - tStart)));
                 }
             }
@@ -596,7 +616,7 @@ namespace TwilightReplay
                 if (!LoadSegmentAtFrame(targetIdx, targetLocal, out err))
                 {
                     ReplayLog.Error("TwilightReplay: seek load failed: " + err);
-                    Stop(true);
+                    HandleInSessionLoadFailure(err);
                 }
             }
         }
@@ -614,6 +634,7 @@ namespace TwilightReplay
             long tAfterLoad = debug ? Stopwatch.GetTimestamp() : 0L;
 
             _loadingSegment = false;
+            _lastLoadError = null;
             Physics.autoSimulation = false;
             Time.timeScale = 1f;
 
@@ -649,7 +670,7 @@ namespace TwilightReplay
                 double armMs = ReplayLog.TicksToMs(tEnd - tAfterLoad);
                 int liveScopes = NetScope.all != null ? NetScope.all.Count : 0;
                 ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
-                    "Perf[PlayAfterLoad] seg={0} startFrame={1} liveScopes={2} playerMatched={3} | sceneLoad={4:0.1}ms arm={5:0.2}ms",
+                    "Perf[PlayAfterLoad] seg={0} startFrame={1} liveScopes={2} playerMatched={3} | sceneLoad={4:F1}ms arm={5:F2}ms",
                     CurrentSegmentIndex, startFrame, liveScopes, _playerScopeMatchedThisTick, sceneLoadMs, armMs));
                 _perfSceneLoadStartTs = 0L;
             }
@@ -694,7 +715,7 @@ namespace TwilightReplay
                         if (!LoadSegmentAtFrame(_playbackPosIndex + 1, 0, out err))
                         {
                             ReplayLog.Error("TwilightReplay: failed to chain next segment: " + err);
-                            Stop(true);
+                            HandleInSessionLoadFailure(err);
                         }
                         return;
                     }
@@ -762,6 +783,15 @@ namespace TwilightReplay
 
             if (MenuSystem.keyboardState != KeyboardState.None)
                 return;
+
+            // Vanilla Game.Update only routes Escape to ShowPause during PlayingLevel.
+            // Provide a fallback while loading or non-PlayingLevel so Exit Confirm stays reachable.
+            if ((Game.instance == null || Game.instance.state != GameState.PlayingLevel) &&
+                Input.GetKeyDown(KeyCode.Escape))
+            {
+                ToggleExitConfirm();
+                return;
+            }
 
             if (_exitConfirmOpen)
                 return;
@@ -849,9 +879,21 @@ namespace TwilightReplay
                 error = "Invalid playback segment target.";
                 return false;
             }
+            if (Game.instance == null || App.instance == null)
+            {
+                error = "Game.instance or App.instance is null; cannot launch level.";
+                return false;
+            }
 
             bool debug = ReplayLog.IsDebugEnabled;
             long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
+
+            // Release the previous segment before reading the next one so old and new
+            // segment buffers never coexist on the 32-bit managed heap.
+            ReleaseSegmentFrames();
+            _activePayload = null;
+            CurrentInputSnapshot = null;
+            _lastLoadError = null;
 
             PlaybackSegmentSlot slot = _playbackSegments[playbackPosIndex];
             SegmentPayload payload;
@@ -860,7 +902,6 @@ namespace TwilightReplay
 
             long tAfterRead = debug ? Stopwatch.GetTimestamp() : 0L;
 
-            ReleaseSegmentFrames();
             _activePayload = payload;
             _playbackPosIndex = playbackPosIndex;
             _pendingStartLocalFrame = localFrame;
@@ -875,7 +916,7 @@ namespace TwilightReplay
                 double buildMs = ReplayLog.TicksToMs(tAfterBuild - tAfterRead);
                 double heapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
                 ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
-                    "Perf[PlayLoadSeg] seg={0} level={1} targetFrame={2} frames={3} sceneScopes={4} streams={5} | read={6:0.2}ms buildNetFrames={7:0.2}ms heap={8:0.1}MB",
+                    "Perf[PlayLoadSeg] seg={0} level={1} targetFrame={2} frames={3} sceneScopes={4} streams={5} | read={6:F2}ms buildNetFrames={7:F2}ms heap={8:F1}MB",
                     slot.OriginalSegmentIndex, slot.Manifest.levelKey ?? "?", localFrame,
                     payload != null && payload.Frames != null ? payload.Frames.Count : 0,
                     _sceneFrames.Count, streamCount, readMs, buildMs, heapMb));
@@ -888,6 +929,15 @@ namespace TwilightReplay
 
             LaunchSegmentLevel(slot.Manifest);
             return true;
+        }
+
+        private void HandleInSessionLoadFailure(string err)
+        {
+            _loadingSegment = false;
+            _isPaused = true;
+            _lastLoadError = string.IsNullOrEmpty(err) ? "Unknown error." : err;
+            Physics.autoSimulation = false;
+            _hudVisible = true;
         }
 
         private void LaunchSegmentLevel(SegmentManifest seg)
@@ -983,6 +1033,9 @@ namespace TwilightReplay
                         streamCount++;
                     }
                 }
+
+                // Underlying byte arrays are now owned by NetStream; release wrapper list immediately.
+                frame.Scopes = null;
             }
             return streamCount;
         }
@@ -1036,7 +1089,7 @@ namespace TwilightReplay
             double heapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
 
             ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
-                "Perf[Playback:{0}] seg={1} frames={2} {3:0.1}fps speed={4:0.##}x cam={5} | pre={6:0.3}/{7:0.3}ms scope={8:0.3}/{9:0.3}ms late={10:0.3}/{11:0.3}ms | scopes={12:0.1}/f(max {13}) playerMiss={14} | gc={15}/{16}/{17} heap={18:0.1}MB",
+                "Perf[Playback:{0}] seg={1} frames={2} {3:F1}fps speed={4:0.##}x cam={5} | pre={6:F3}/{7:F3}ms scope={8:F3}/{9:F3}ms late={10:F3}/{11:F3}ms | scopes={12:F1}/f(max {13}) playerMiss={14} | gc={15}/{16}/{17} heap={18:F1}MB",
                 reason, CurrentSegmentIndex, _perfWindowFrames, fps, _playbackSpeed, _cameraController.Mode,
                 preAvgMs, preMaxMs, scopeAvgMs, scopeMaxMs, lateAvgMs, lateMaxMs,
                 avgScopes, _perfPlayScopeCountMax, _perfPlayerMissFrames,

@@ -138,7 +138,7 @@ namespace TwilightReplay
                 int ilCount = GetCategoryCount(ReplayBrowseCategory.SingleLevel);
                 double heapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
                 ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
-                    "Perf[LibraryRefresh] files={0} valid={1} corrupt={2} ilItems={3} levels={4} tags={5} | total={6:0.2}ms (dir={7:0.2}ms parse={8:0.2}ms avg={9:0.3}ms/file) heap={10:0.1}MB",
+                    "Perf[LibraryRefresh] files={0} valid={1} corrupt={2} ilItems={3} levels={4} tags={5} | total={6:F2}ms (dir={7:F2}ms parse={8:F2}ms avg={9:F3}ms/file) heap={10:F1}MB",
                     files.Length, _entries.Count, corruptCount, ilCount, _byLevelKey.Count, _tagCategories.Count,
                     totalMs, scanMs, parseMs, perFileMs, heapMb));
             }

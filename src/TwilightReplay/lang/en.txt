@@ -61,6 +61,7 @@ HUD_INVALID_BADGE:INVALID
 HUD_PB_BADGE:PB
 HUD_RUNNER_PREFIX:Runner
 HUD_LOADING_LEVEL:Loading level...
+HUD_LOAD_ERROR:Segment load failed: {0}
 
 # ESC exit confirmation dialog
 EXIT_DIALOG_TITLE:Exit Replay?

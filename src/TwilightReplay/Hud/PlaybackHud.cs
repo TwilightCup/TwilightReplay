@@ -17,6 +17,7 @@ namespace TwilightReplay
         private GUIStyle _infoRight;
         private GUIStyle _badge;
         private GUIStyle _tooltip;
+        private GUIStyle _errorText;
         private GUIStyle _button;
         private GUIStyle _buttonActive;
         private GUIStyle _exitButton;
@@ -98,11 +99,21 @@ namespace TwilightReplay
             int prevDepth = GUI.depth;
             GUI.depth = -10;
 
-            GUI.DrawTexture(barRect, _bgTex);
-            DrawBorder(barRect, new Color(1f, 1f, 1f, 0.16f));
-
             LocalizationService loc = LocalizationService.Instance;
             ReplayManifest manifest = pm.ActiveManifest;
+
+            if (!string.IsNullOrEmpty(pm.LastLoadError))
+            {
+                float bannerH = 26f;
+                var bannerRect = new Rect(x, y - bannerH - 6f, width, bannerH);
+                GUI.DrawTexture(bannerRect, _modalBgTex);
+                DrawBorder(bannerRect, new Color(1f, 0.42f, 0.42f, 0.80f));
+                string errMsg = loc.Format("HUD_LOAD_ERROR", pm.LastLoadError);
+                GUI.Label(new Rect(bannerRect.x + 10f, bannerRect.y, bannerRect.width - 20f, bannerRect.height), errMsg, _errorText);
+            }
+
+            GUI.DrawTexture(barRect, _bgTex);
+            DrawBorder(barRect, new Color(1f, 1f, 1f, 0.16f));
 
             float pad = 12f;
             float innerW = width - (pad * 2f);
@@ -172,12 +183,20 @@ namespace TwilightReplay
             float trackHeight = 10f;
             var trackRect = new Rect(rect.x, rect.y + (rect.height - trackHeight) * 0.5f, rect.width, trackHeight);
             var hitRect = new Rect(rect.x, rect.y, rect.width, rect.height);
+            bool isLoading = pm.IsLoadingSegment;
+
+            if (isLoading)
+                _isScrubbing = false;
 
             int totalFrames = Math.Max(1, pm.TotalGlobalFrames);
             int maxSeekFrame = Math.Max(0, pm.TotalGlobalFrames - 1);
             float progress = maxSeekFrame > 0
                 ? Mathf.Clamp01((float)pm.GlobalFrameCursor / maxSeekFrame)
                 : 0f;
+
+            Color prevGuiColor = GUI.color;
+            if (isLoading)
+                GUI.color = new Color(1f, 1f, 1f, 0.55f);
 
             // Track background and elapsed fill.
             GUI.DrawTexture(trackRect, _trackTex);
@@ -204,7 +223,7 @@ namespace TwilightReplay
                     var mRect = new Rect(mx - 2f, trackRect.y - 5f, 4f, trackRect.height + 10f);
                     var mHit = new Rect(mx - 7f, rect.y, 14f, rect.height);
 
-                    bool hover = mHit.Contains(ev.mousePosition);
+                    bool hover = !isLoading && mHit.Contains(ev.mousePosition);
                     GUI.DrawTexture(mRect, hover ? _markerHoverTex : _markerTex);
 
                     if (hover)
@@ -219,6 +238,16 @@ namespace TwilightReplay
             float thumbX = trackRect.x + (trackRect.width * progress);
             var thumbRect = new Rect(thumbX - 4f, trackRect.y - 4f, 8f, trackRect.height + 8f);
             GUI.DrawTexture(thumbRect, _thumbTex);
+
+            GUI.color = prevGuiColor;
+
+            // Block click/drag seeking while a segment level load is in progress.
+            if (isLoading)
+            {
+                if (ev.type == EventType.MouseDown && ev.button == 0 && hitRect.Contains(ev.mousePosition))
+                    ev.Use();
+                return;
+            }
 
             // Click/drag seeking and marker jump.
             if (ev.type == EventType.MouseDown && ev.button == 0 && hitRect.Contains(ev.mousePosition))
@@ -287,7 +316,10 @@ namespace TwilightReplay
                 pm.TogglePause();
             curX += 72f + gap;
 
-            // Prev / Next frame
+            // Prev / Next frame (disabled while loading a segment)
+            bool prevEnabled = GUI.enabled;
+            GUI.enabled = prevEnabled && !pm.IsLoadingSegment;
+
             var prevRect = new Rect(curX, y, 36f, h);
             if (GUI.Button(prevRect, "<|", _button))
                 pm.StepFrames(-1);
@@ -297,6 +329,8 @@ namespace TwilightReplay
             if (GUI.Button(nextRect, "|>", _button))
                 pm.StepFrames(1);
             curX += 36f + (gap * 2.5f);
+
+            GUI.enabled = prevEnabled;
 
             // Speed presets
             float[] presets = ReplayPlaybackManager.SpeedPresets;
@@ -455,6 +489,16 @@ namespace TwilightReplay
                 wordWrap = false
             };
             _tooltip.normal.textColor = new Color(1f, 0.96f, 0.82f, 1f);
+
+            _errorText = new GUIStyle(GUI.skin.label)
+            {
+                font = _font,
+                fontSize = 12,
+                fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleCenter,
+                wordWrap = false
+            };
+            _errorText.normal.textColor = new Color(1f, 0.56f, 0.56f, 1f);
 
             _button = MakeButtonStyle(_btnNormalTex, new Color(0.94f, 0.96f, 1f, 1f), false);
             _buttonActive = MakeButtonStyle(_btnActiveTex, Color.white, true);

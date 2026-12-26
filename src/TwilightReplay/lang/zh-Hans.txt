@@ -61,6 +61,7 @@ HUD_INVALID_BADGE:无效
 HUD_PB_BADGE:PB
 HUD_RUNNER_PREFIX:玩家
 HUD_LOADING_LEVEL:正在加载关卡...
+HUD_LOAD_ERROR:分段加载失败：{0}
 
 # ESC exit confirmation dialog
 EXIT_DIALOG_TITLE:退出回放？

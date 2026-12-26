@@ -293,7 +293,7 @@ namespace TwilightReplay
             if (ReplayLog.IsDebugEnabled)
             {
                 ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
-                    "Rec[SegmentEnd] level={0} dur={1} frames={2} valid={3} ilPb={4} mlPb={5} rawScope={6:0.1}KB",
+                    "Rec[SegmentEnd] level={0} dur={1} frames={2} valid={3} ilPb={4} mlPb={5} rawScope={6:F1}KB",
                     m.levelKey, TwrFormat.FormatDurationMs(m.segmentDurationMs), m.playableFrameCount,
                     m.isValid, m.wasIlPb, m.wasMlPrefixPb, _perfSegmentScopeBytes / 1024.0));
             }
@@ -775,7 +775,7 @@ namespace TwilightReplay
             double heapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
 
             ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
-                "Perf[Record:{0}] level={1} frames={2}(tr={3}) {4:0.1}Hz | postSim={5:0.3}/{6:0.3}ms scope={7:0.3}/{8:0.3}ms cam={9:0.3}/{10:0.3}ms | scopes={11:0.1}/f(max {12}) bytes={13:0.0}B/f({14:0.1}KB win, {15:0.1}KB seg) | gc={16}/{17}/{18} heap={19:0.1}MB",
+                "Perf[Record:{0}] level={1} frames={2}(tr={3}) {4:F1}Hz | postSim={5:F3}/{6:F3}ms scope={7:F3}/{8:F3}ms cam={9:F3}/{10:F3}ms | scopes={11:F1}/f(max {12}) bytes={13:F0}B/f({14:F1}KB win, {15:F1}KB seg) | gc={16}/{17}/{18} heap={19:F1}MB",
                 reason, levelKey ?? "?", _perfWindowFrames, _perfWindowTransitionFrames, hz,
                 postAvgMs, postMaxMs, scopeAvgMs, scopeMaxMs, camAvgMs, camMaxMs,
                 avgScopes, _perfScopeCountMax, bytesPerFrame,

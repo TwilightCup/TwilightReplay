@@ -331,6 +331,12 @@ namespace TwilightReplay
                 }
             }
 
+            if (pm.IsLoadingSegment)
+            {
+                Print("Cannot seek while a level is loading.");
+                return;
+            }
+
             pm.SeekGlobalFrame(targetFrame);
             Print("Seeked to frame " + pm.GlobalFrameInt + "/" + pm.TotalGlobalFrames);
         }
@@ -354,6 +360,12 @@ namespace TwilightReplay
             if (!int.TryParse(args[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out delta))
             {
                 Print("Invalid integer delta: " + args[0]);
+                return;
+            }
+
+            if (pm.IsLoadingSegment)
+            {
+                Print("Cannot step while a level is loading.");
                 return;
             }
 
