@@ -412,7 +412,11 @@ namespace TwilightReplay
         private void RebuildCategorySidebar()
         {
             for (int i = _categoryContent.childCount - 1; i >= 0; i--)
-                Destroy(_categoryContent.GetChild(i).gameObject);
+            {
+                GameObject childGo = _categoryContent.GetChild(i).gameObject;
+                childGo.SetActive(false);
+                Destroy(childGo);
+            }
 
             ReplayLibrary lib = ReplayLibrary.Instance;
 
@@ -488,7 +492,10 @@ namespace TwilightReplay
             {
                 Transform child = _listContent.GetChild(i);
                 if (child != null && child.gameObject != _emptyListText.gameObject)
+                {
+                    child.gameObject.SetActive(false);
                     Destroy(child.gameObject);
+                }
             }
             _rowButtons.Clear();
 

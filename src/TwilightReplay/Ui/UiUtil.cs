@@ -396,6 +396,8 @@ namespace TwilightReplay
             colors.colorMultiplier = 1f;
             colors.fadeDuration = 0.08f;
             btn.colors = colors;
+            // Cancel the initial Color.white -> normalBg crossfade triggered by setting btn.colors.
+            img.CrossFadeColor(normalBg, 0f, true, true);
 
             Navigation nav = btn.navigation;
             nav.mode = Navigation.Mode.None;
