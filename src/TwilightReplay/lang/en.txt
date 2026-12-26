@@ -1,0 +1,140 @@
+# TwilightReplay - English (base localization)
+__LANG_NAME__:English
+
+# Settings tab (HSRTimer integration)
+TAB_TITLE:Replay
+SET_SECTION_RECORDING:Recording
+SET_RECORDING_ENABLED:Auto Recording
+SET_RECORDING_ENABLED_HINT:Record singleplayer runs automatically to .twr files
+SET_SAVE_POLICY:Save Policy
+SET_POLICY_ANY_PASS:Any Pass
+SET_POLICY_PB_ONLY:PB Only
+SET_POLICY_HINT:Any Pass saves completed runs (invalid runs go to Invalid). PB Only saves new IL or Mansion prefix PBs.
+SET_PLAYER_NAME:Player Name Override
+SET_PLAYER_NAME_HINT:Leave blank to use Steam persona name
+SET_REPLAYS_DIR:Replays Folder
+SET_REPLAYS_DIR_HINT:Relative to TwilightReplay config folder or absolute path
+SET_OPEN_REPLAYS_FOLDER:Open Replays Folder
+SET_SECTION_CAMERA:Playback Camera
+SET_FREECAM_SPEED:Freecam Speed
+SET_ORBIT_SENSITIVITY:Orbit Sensitivity
+SET_SECTION_HOTKEYS:Playback Hotkeys
+SET_KEY_PLAY_PAUSE:Play / Pause
+SET_KEY_TOGGLE_HUD:Toggle HUD
+SET_KEY_FRAME_PREV:Previous Frame
+SET_KEY_FRAME_NEXT:Next Frame
+SET_KEY_CYCLE_CAMERA:Cycle Camera
+SET_KEY_SPEED_DOWN:Slower Speed
+SET_KEY_SPEED_UP:Faster Speed
+SET_REBIND_PROMPT:Press any key... (ESC to cancel)
+SET_RESET_DEFAULTS:Reset Defaults
+SET_RESET_DONE:Defaults restored.
+SET_APPLIED_NOTE:Saved with HSRTimer settings
+SET_REFRESH_LIBRARY:Refresh Library
+SET_LIBRARY_COUNT:{0} replay file(s) indexed
+SET_PLAYER_NAME_ACTIVE:Active default: {0}
+
+# Playback HUD bar
+HUD_PLAY:Play
+HUD_PAUSE:Pause
+HUD_PLAY_TOOLTIP:Play / Pause playback ({0})
+HUD_PREV_FRAME:Prev
+HUD_NEXT_FRAME:Next
+HUD_FRAME_PREV_TOOLTIP:Step back 1 frame ({0})
+HUD_FRAME_NEXT_TOOLTIP:Step forward 1 frame ({0})
+HUD_SPEED_LABEL:Speed
+HUD_SPEED_TOOLTIP:Set playback speed ({0} / {1})
+HUD_CAM_LABEL:Camera
+HUD_CAM_ORIGINAL:Original
+HUD_CAM_ORBIT:Orbit
+HUD_CAM_FREECAM:Freecam
+HUD_CAM_TOOLTIP:Cycle camera mode ({0})
+HUD_EXIT:Exit
+HUD_EXIT_TOOLTIP:Exit replay playback (ESC)
+HUD_FRAME_COUNTER:Frame {0}/{1}
+HUD_SEGMENT_BADGE:Seg {0}/{1}
+HUD_MARKER_TOOLTIP:Jump to {0} ({1})
+HUD_HIDE_HINT:Press {0} to toggle HUD
+HUD_FREECAM_HINT:WASD Move | Space/Ctrl Up/Down | Shift Boost | RMB Look | Scroll Speed
+HUD_ORBIT_HINT:RMB Drag Orbit | Scroll Zoom
+HUD_PAUSED_BADGE:PAUSED
+HUD_INVALID_BADGE:INVALID
+HUD_PB_BADGE:PB
+HUD_RUNNER_PREFIX:Runner
+HUD_LOADING_LEVEL:Loading level...
+HUD_FREECAM_SPEED:Fly {0}
+
+# ESC exit confirmation dialog
+EXIT_DIALOG_TITLE:Exit Replay?
+EXIT_DIALOG_BODY:Return to the main menu and stop replay playback?
+EXIT_DIALOG_CONFIRM:Exit Replay
+EXIT_DIALOG_CANCEL:Resume
+
+# LevelSelectMenu2 overlay and top bar button
+MENU_BTN_REPLAYS:Replays
+OVERLAY_TITLE:Level Replays
+OVERLAY_TITLE_COUNT:Level Replays ({0})
+OVERLAY_EMPTY:No local replays for this level yet.
+OVERLAY_COLLAPSE:Hide
+OVERLAY_EXPAND:Replays ({0})
+OVERLAY_PLAY_HINT:Click to play single-level replay
+
+# Dedicated ReplaysMenu
+RM_TITLE:Replays
+RM_CAT_HEADER:Categories
+RM_CAT_ML_HEADER:Multi-Level
+RM_CAT_IL_HEADER:Single-Level
+RM_CAT_ANY:Any%
+RM_CAT_STEAM:Steam%
+RM_CAT_DARK:Dark%
+RM_CAT_AZTEC:Aztec%
+RM_CAT_MISC:Misc
+RM_CAT_INVALID:Invalid
+RM_CAT_SINGLE:Single Level
+RM_FILTER_TAG:Tag:
+RM_FILTER_ALL:All
+RM_SORT_LABEL:Sort:
+RM_SORT_FASTEST:Fastest
+RM_SORT_NEWEST:Newest
+RM_COL_RUNNER:Runner
+RM_COL_TIME:Time
+RM_COL_TAG:Category
+RM_COL_DATE:Date
+RM_COL_STATUS:Status
+RM_BADGE_PB:PB
+RM_BADGE_INVALID:INVALID
+RM_BADGE_VALID:Valid
+RM_BADGE_PREFIX:Prefix
+RM_DETAIL_NONE:Select a replay to view details.
+RM_DETAIL_RUNNER:Runner: {0}
+RM_DETAIL_LEVEL:Level: {0}
+RM_DETAIL_TIME:Time: {0}
+RM_DETAIL_TAG:Category: {0}
+RM_DETAIL_DATE:Date: {0}
+RM_DETAIL_SEGMENTS:Segments: {0}
+RM_DETAIL_INVALID_REASONS:Invalid reasons: {0}
+RM_DETAIL_SOURCE_ML:Projected from a multi-level replay
+RM_BTN_PLAY:Play
+RM_BTN_EXPORT:Export Single Level
+RM_BTN_DELETE:Delete
+RM_BTN_CONFIRM_DELETE:Confirm Delete
+RM_BTN_CANCEL:Cancel
+RM_BTN_OPEN_FOLDER:Open Folder
+RM_BTN_REFRESH:Refresh
+RM_BTN_BACK:Back
+RM_EMPTY_CATEGORY:No replays found in this category.
+RM_EMPTY_SINGLE:No single-level replays available yet.
+RM_STATUS_REFRESHED:Loaded {0} replay file(s).
+RM_STATUS_EXPORTED:Exported single-level replay: {0}
+RM_STATUS_EXPORT_FAILED:Export failed: {0}
+RM_STATUS_DELETED:Deleted replay file.
+RM_STATUS_DELETE_FAILED:Delete failed: {0}
+RM_STATUS_LAUNCH_FAILED:Failed to launch replay: {0}
+RM_STATUS_DELETE_CONFIRM:Delete this .twr file permanently?
+RM_STATUS_OPENED_FOLDER:Opened replays folder.
+RM_STATUS_OPEN_FOLDER_FAILED:Failed to open folder: {0}
+RM_STATUS_COUNT:{0} item(s)
+
+# Recording / feedback notifications
+MSG_SAVED_REPLAY:Replay saved: {0}
+MSG_SAVE_FAILED:Failed to save replay: {0}

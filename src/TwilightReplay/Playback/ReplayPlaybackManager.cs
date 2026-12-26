@@ -1,0 +1,950 @@
+using System;
+using System.Collections.Generic;
+using HSRTimer;
+using Multiplayer;
+using UnityEngine;
+
+namespace TwilightReplay
+{
+    /// <summary>
+    /// Marks a level boundary along the global playback frame axis (R6.3).
+    /// </summary>
+    public sealed class LevelBoundaryMarker
+    {
+        public int SegmentIndex;
+        public int GlobalFrame;
+        public string LevelDisplayName;
+        public long CumulativeMs;
+    }
+
+    /// <summary>
+    /// Full-scene replay playback theater engine, managing level launching,
+    /// multi-level chaining, simulation isolation, frame stepping/seeking,
+    /// camera takeover, and clean state restoration (R6.1–R6.6).
+    /// </summary>
+    public sealed class ReplayPlaybackManager : MonoBehaviour
+    {
+        public const string SuppressionSourceId = "TwilightReplay.Playback";
+
+        public static readonly float[] SpeedPresets = { 0.25f, 0.5f, 1f, 2f, 4f };
+
+        public static ReplayPlaybackManager Instance { get; private set; }
+
+        /// <summary>
+        /// Fast static flag read by Harmony patches across the engine.
+        /// </summary>
+        public static bool IsPlaying { get; private set; }
+
+        private sealed class PlaybackSegmentSlot
+        {
+            public int OriginalSegmentIndex;
+            public SegmentManifest Manifest;
+            public int FrameCount;
+            public int GlobalStartFrame;
+            public long StartCumulativeMs;
+        }
+
+        private readonly List<PlaybackSegmentSlot> _playbackSegments = new List<PlaybackSegmentSlot>();
+        private readonly List<LevelBoundaryMarker> _levelMarkers = new List<LevelBoundaryMarker>();
+        private readonly ReplayCameraController _cameraController = new ReplayCameraController();
+
+        private ReplayFileEntry _activeEntry;
+        private ReplayManifest _activeManifest;
+        private bool _isMultiLevel;
+        private int _playbackPosIndex;
+
+        private SegmentPayload _activePayload;
+        private NetFrames _playerFrames;
+        private readonly Dictionary<uint, NetFrames> _sceneFrames = new Dictionary<uint, NetFrames>();
+
+        private double _localFrameCursor;
+        private int _localFrameInt;
+        private float _localFrameFrac;
+        private int _lastPlayedFrameInt = -1;
+        private float _playbackSpeed = 1f;
+        private bool _isPaused;
+        private bool _hudVisible = true;
+        private bool _exitConfirmOpen;
+        private bool _loadingSegment;
+        private int _pendingStartLocalFrame;
+        private bool _playerScopeMatchedThisTick;
+        private bool _forceApplyStateNextTick;
+        private float _fixedDeltaTime = 1f / 60f;
+        private bool _suppressionRegistered;
+
+        public ReplayFileEntry ActiveEntry
+        {
+            get { return _activeEntry; }
+        }
+
+        public ReplayManifest ActiveManifest
+        {
+            get { return _activeManifest; }
+        }
+
+        public bool IsMultiLevelPlayback
+        {
+            get { return _isMultiLevel; }
+        }
+
+        public int CurrentSegmentIndex
+        {
+            get
+            {
+                if (_playbackPosIndex >= 0 && _playbackPosIndex < _playbackSegments.Count)
+                    return _playbackSegments[_playbackPosIndex].OriginalSegmentIndex;
+                return -1;
+            }
+        }
+
+        public int CurrentSegmentLocalFrame
+        {
+            get { return _localFrameInt; }
+        }
+
+        public double GlobalFrameCursor
+        {
+            get
+            {
+                if (_playbackPosIndex >= 0 && _playbackPosIndex < _playbackSegments.Count)
+                    return _playbackSegments[_playbackPosIndex].GlobalStartFrame + _localFrameCursor;
+                return 0d;
+            }
+        }
+
+        public int GlobalFrameInt
+        {
+            get
+            {
+                if (_playbackPosIndex >= 0 && _playbackPosIndex < _playbackSegments.Count)
+                    return _playbackSegments[_playbackPosIndex].GlobalStartFrame + _localFrameInt;
+                return 0;
+            }
+        }
+
+        public int TotalGlobalFrames { get; private set; }
+
+        public float PlaybackSpeed
+        {
+            get { return _playbackSpeed; }
+        }
+
+        public bool IsPaused
+        {
+            get { return _isPaused; }
+            set { _isPaused = value; }
+        }
+
+        public ReplayCameraMode CameraMode
+        {
+            get { return _cameraController.Mode; }
+        }
+
+        public float FreecamSpeed
+        {
+            get { return _cameraController.FreecamSpeed; }
+        }
+
+        public bool HudVisible
+        {
+            get { return _hudVisible; }
+            set { _hudVisible = value; }
+        }
+
+        public bool ExitConfirmOpen
+        {
+            get { return _exitConfirmOpen; }
+        }
+
+        public bool IsLoadingSegment
+        {
+            get { return _loadingSegment; }
+        }
+
+        /// <summary>
+        /// Set by <c>PlaybackHud</c> each frame so orbit/freecam drags and wheel
+        /// zooms do not fight with HUD interactions.
+        /// </summary>
+        public bool PointerOverHud { get; set; }
+
+        /// <summary>
+        /// True when <c>MenuSystem.BindCursor</c> should release and show the OS cursor.
+        /// </summary>
+        public bool ShouldUnlockCursor
+        {
+            get
+            {
+                return IsPlaying && !_cameraController.IsCapturingMouseLook &&
+                       (_hudVisible || _exitConfirmOpen || _loadingSegment);
+            }
+        }
+
+        public PlayerInputSnapshot CurrentInputSnapshot { get; private set; }
+
+        public float FixedDeltaTime
+        {
+            get { return _fixedDeltaTime; }
+        }
+
+        public long CurrentElapsedMs
+        {
+            get
+            {
+                if (_playbackSegments.Count == 0 || _playbackPosIndex < 0 || _playbackPosIndex >= _playbackSegments.Count)
+                    return 0L;
+
+                PlaybackSegmentSlot slot = _playbackSegments[_playbackPosIndex];
+                double localSec = _localFrameCursor * _fixedDeltaTime;
+                return slot.StartCumulativeMs + (long)Math.Round(localSec * 1000.0);
+            }
+        }
+
+        public long TotalDurationMs { get; private set; }
+
+        public IList<LevelBoundaryMarker> LevelMarkerGlobalFrames
+        {
+            get { return _levelMarkers; }
+        }
+
+        private void Awake()
+        {
+            if (Instance != null && Instance != this)
+            {
+                Destroy(this);
+                return;
+            }
+            Instance = this;
+            RegisterSuppression();
+        }
+
+        private void OnEnable()
+        {
+            RegisterSuppression();
+        }
+
+        private void OnDestroy()
+        {
+            Stop(false);
+            UnregisterSuppression();
+            if (Instance == this)
+                Instance = null;
+        }
+
+        private void RegisterSuppression()
+        {
+            if (_suppressionRegistered)
+                return;
+            _suppressionRegistered = true;
+            TimerCore.RegisterSuppression(SuppressionSourceId, () => IsPlaying);
+        }
+
+        private void UnregisterSuppression()
+        {
+            if (!_suppressionRegistered)
+                return;
+            _suppressionRegistered = false;
+            TimerCore.UnregisterSuppression(SuppressionSourceId);
+        }
+
+        /// <summary>
+        /// Starts full multi-level playback across all segments in <paramref name="entry"/>.
+        /// </summary>
+        public bool StartMultiLevel(ReplayFileEntry entry, out string error)
+        {
+            error = null;
+            if (entry == null || entry.Manifest == null || entry.Manifest.segments == null || entry.Manifest.segments.Count == 0)
+            {
+                error = "Replay entry has no segments.";
+                return false;
+            }
+
+            if (IsPlaying)
+                Stop(false);
+
+            _playbackSegments.Clear();
+            _levelMarkers.Clear();
+
+            ReplayManifest manifest = entry.Manifest;
+            int count = manifest.segments.Count;
+            int globalCursor = 0;
+            long cumulativeMs = 0L;
+
+            for (int i = 0; i < count; i++)
+            {
+                SegmentManifest seg = manifest.segments[i];
+                bool isLast = (i == count - 1);
+                int frameCount = isLast
+                    ? seg.playableFrameCount
+                    : (seg.playableFrameCount + seg.transitionFrameCount);
+                if (frameCount < 0) frameCount = 0;
+
+                _playbackSegments.Add(new PlaybackSegmentSlot
+                {
+                    OriginalSegmentIndex = i,
+                    Manifest = seg,
+                    FrameCount = frameCount,
+                    GlobalStartFrame = globalCursor,
+                    StartCumulativeMs = cumulativeMs
+                });
+
+                globalCursor += frameCount;
+                cumulativeMs += seg.segmentDurationMs;
+
+                if (!isLast)
+                {
+                    _levelMarkers.Add(new LevelBoundaryMarker
+                    {
+                        SegmentIndex = i + 1,
+                        GlobalFrame = globalCursor,
+                        LevelDisplayName = ResolveSegmentLabel(manifest.segments[i + 1], i + 1),
+                        CumulativeMs = cumulativeMs
+                    });
+                }
+            }
+
+            _activeEntry = entry;
+            _activeManifest = manifest;
+            _isMultiLevel = count >= 2;
+            _fixedDeltaTime = manifest.fixedDeltaTime > 0f ? manifest.fixedDeltaTime : (1f / 60f);
+            TotalGlobalFrames = globalCursor;
+            TotalDurationMs = cumulativeMs > 0L ? cumulativeMs : manifest.totalDurationMs;
+            _playbackSpeed = 1f;
+            _isPaused = false;
+            _hudVisible = true;
+            _exitConfirmOpen = false;
+            CurrentInputSnapshot = null;
+            _cameraController.ResetMode();
+
+            IsPlaying = true;
+            return LoadSegmentAtFrame(0, 0, out error);
+        }
+
+        /// <summary>
+        /// Starts single-level playback for a specific segment (omitting transition frames).
+        /// </summary>
+        public bool StartSingleLevel(ReplayFileEntry entry, int segmentIndex, out string error)
+        {
+            error = null;
+            if (entry == null || entry.Manifest == null || entry.Manifest.segments == null)
+            {
+                error = "Replay entry is invalid.";
+                return false;
+            }
+            if (segmentIndex < 0 || segmentIndex >= entry.Manifest.segments.Count)
+            {
+                error = "Segment index out of range: " + segmentIndex;
+                return false;
+            }
+
+            if (IsPlaying)
+                Stop(false);
+
+            _playbackSegments.Clear();
+            _levelMarkers.Clear();
+
+            ReplayManifest manifest = entry.Manifest;
+            SegmentManifest seg = manifest.segments[segmentIndex];
+            int frameCount = Math.Max(0, seg.playableFrameCount);
+
+            _playbackSegments.Add(new PlaybackSegmentSlot
+            {
+                OriginalSegmentIndex = segmentIndex,
+                Manifest = seg,
+                FrameCount = frameCount,
+                GlobalStartFrame = 0,
+                StartCumulativeMs = 0L
+            });
+
+            _activeEntry = entry;
+            _activeManifest = manifest;
+            _isMultiLevel = false;
+            _fixedDeltaTime = manifest.fixedDeltaTime > 0f ? manifest.fixedDeltaTime : (1f / 60f);
+            TotalGlobalFrames = frameCount;
+            TotalDurationMs = seg.segmentDurationMs;
+            _playbackSpeed = 1f;
+            _isPaused = false;
+            _hudVisible = true;
+            _exitConfirmOpen = false;
+            CurrentInputSnapshot = null;
+            _cameraController.ResetMode();
+
+            IsPlaying = true;
+            return LoadSegmentAtFrame(0, 0, out error);
+        }
+
+        /// <summary>
+        /// Cleanly stops playback, restores all mutated engine state, and optionally
+        /// returns to the main menu.
+        /// </summary>
+        public void Stop(bool returnToMenu = true)
+        {
+            bool wasPlaying = IsPlaying;
+
+            ReleaseSegmentFrames();
+            _activePayload = null;
+            _playbackSegments.Clear();
+            _levelMarkers.Clear();
+            _activeEntry = null;
+            _activeManifest = null;
+            _isMultiLevel = false;
+            _playbackPosIndex = -1;
+            _localFrameCursor = 0d;
+            _localFrameInt = 0;
+            _localFrameFrac = 0f;
+            _lastPlayedFrameInt = -1;
+            TotalGlobalFrames = 0;
+            TotalDurationMs = 0L;
+            CurrentInputSnapshot = null;
+            PointerOverHud = false;
+            _loadingSegment = false;
+            _exitConfirmOpen = false;
+            _isPaused = false;
+            IsPlaying = false;
+
+            Physics.autoSimulation = true;
+            _cameraController.Detach();
+
+            Human human = Human.Localplayer;
+            if (human != null)
+                human.disableInput = false;
+
+            if (ReplayRecorder.instance != null)
+                ReplayRecorder.instance.state = ReplayRecorder.ReplayState.None;
+
+            // Immediately restore isMaster=true on persistent NetPlayer scopes.
+            SyncScopeMasterStates();
+
+            MenuSystem.keyboardState = KeyboardState.None;
+            Time.timeScale = 1f;
+
+            if (wasPlaying && returnToMenu && App.instance != null && App.state != AppSate.Menu)
+            {
+                App.instance.PauseLeave(false);
+            }
+        }
+
+        public void TogglePause()
+        {
+            if (!IsPlaying)
+                return;
+            _isPaused = !_isPaused;
+        }
+
+        public void SetSpeed(float speed)
+        {
+            if (speed <= 0f || float.IsNaN(speed) || float.IsInfinity(speed))
+                return;
+            _playbackSpeed = Mathf.Clamp(speed, 0.25f, 4f);
+        }
+
+        public void CycleSpeed(int direction)
+        {
+            int closest = 0;
+            float bestDiff = float.MaxValue;
+            for (int i = 0; i < SpeedPresets.Length; i++)
+            {
+                float diff = Mathf.Abs(SpeedPresets[i] - _playbackSpeed);
+                if (diff < bestDiff)
+                {
+                    bestDiff = diff;
+                    closest = i;
+                }
+            }
+
+            int next = Mathf.Clamp(closest + direction, 0, SpeedPresets.Length - 1);
+            _playbackSpeed = SpeedPresets[next];
+        }
+
+        public void SetCameraMode(ReplayCameraMode mode)
+        {
+            _cameraController.SetMode(mode, Human.Localplayer);
+        }
+
+        public void CycleCameraMode()
+        {
+            int next = ((int)_cameraController.Mode + 1) % 3;
+            SetCameraMode((ReplayCameraMode)next);
+        }
+
+        public void ToggleExitConfirm()
+        {
+            if (!IsPlaying)
+                return;
+            _exitConfirmOpen = !_exitConfirmOpen;
+        }
+
+        public void OpenExitConfirm()
+        {
+            if (!IsPlaying)
+                return;
+            _exitConfirmOpen = true;
+        }
+
+        public void CloseExitConfirm()
+        {
+            _exitConfirmOpen = false;
+        }
+
+        /// <summary>
+        /// Steps playback forward or backward by <paramref name="delta"/> frames and pauses.
+        /// </summary>
+        public void StepFrames(int delta)
+        {
+            if (!IsPlaying || _loadingSegment)
+                return;
+            _isPaused = true;
+            SeekGlobalFrame(GlobalFrameInt + delta);
+        }
+
+        /// <summary>
+        /// Seeks directly to an absolute global frame across the active playback session.
+        /// </summary>
+        public void SeekGlobalFrame(int globalFrame)
+        {
+            if (!IsPlaying || _playbackSegments.Count == 0)
+                return;
+
+            int maxGlobal = Math.Max(0, TotalGlobalFrames - 1);
+            int clamped = Mathf.Clamp(globalFrame, 0, maxGlobal);
+
+            int targetIdx = _playbackSegments.Count - 1;
+            int targetLocal = 0;
+            for (int i = 0; i < _playbackSegments.Count; i++)
+            {
+                PlaybackSegmentSlot slot = _playbackSegments[i];
+                int segEnd = slot.GlobalStartFrame + slot.FrameCount;
+                if (clamped < segEnd || i == _playbackSegments.Count - 1)
+                {
+                    targetIdx = i;
+                    targetLocal = Mathf.Clamp(clamped - slot.GlobalStartFrame, 0, Math.Max(0, slot.FrameCount - 1));
+                    break;
+                }
+            }
+
+            if (targetIdx == _playbackPosIndex && !_loadingSegment && _activePayload != null)
+            {
+                int maxLocal = Math.Max(0, GetEffectiveFrameCount() - 1);
+                targetLocal = Mathf.Clamp(targetLocal, 0, maxLocal);
+                _localFrameCursor = targetLocal;
+                _localFrameInt = targetLocal;
+                _localFrameFrac = 0f;
+                _lastPlayedFrameInt = targetLocal;
+                _forceApplyStateNextTick = true;
+                ForceRenderAllScopesImmediate();
+            }
+            else
+            {
+                string err;
+                if (!LoadSegmentAtFrame(targetIdx, targetLocal, out err))
+                {
+                    ReplayLog.Error("TwilightReplay: seek load failed: " + err);
+                    Stop(true);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Called from Harmony postfix on <c>Game.AfterLoad</c>. Activates full playback
+        /// isolation before live simulation can disturb the newly loaded scene.
+        /// </summary>
+        public void OnGameAfterLoad()
+        {
+            if (!IsPlaying || !_loadingSegment)
+                return;
+
+            _loadingSegment = false;
+            Physics.autoSimulation = false;
+            Time.timeScale = 1f;
+
+            if (ReplayRecorder.instance != null)
+                ReplayRecorder.instance.state = ReplayRecorder.ReplayState.PlayForward;
+
+            Human human = Human.Localplayer;
+            if (human != null)
+            {
+                human.disableInput = true;
+                if (human.player != null && human.player.cameraController != null)
+                    _cameraController.Attach(human.player.cameraController);
+            }
+
+            int maxLocal = Math.Max(0, GetEffectiveFrameCount() - 1);
+            int startFrame = Mathf.Clamp(_pendingStartLocalFrame, 0, maxLocal);
+            _localFrameCursor = startFrame;
+            _localFrameInt = startFrame;
+            _localFrameFrac = 0f;
+            _lastPlayedFrameInt = startFrame;
+            _forceApplyStateNextTick = true;
+
+            // Ensure persistent scopes (notably NetPlayer) flip isMaster=false immediately
+            // so SetMaster(false) makes bodies kinematic before the first RenderState.
+            SyncScopeMasterStates();
+            ForceRenderAllScopesImmediate();
+        }
+
+        /// <summary>
+        /// Called from Harmony prefix on <c>NetGame.PreLateUpdate</c> immediately before
+        /// <c>NetScope.Apply()</c> iterates all scopes.
+        /// </summary>
+        public void OnPreLateUpdate()
+        {
+            if (!IsPlaying || _loadingSegment || _activePayload == null)
+                return;
+
+            _playerScopeMatchedThisTick = false;
+
+            int frameCount = GetEffectiveFrameCount();
+            if (frameCount <= 0)
+                return;
+
+            if (!_isPaused && !_exitConfirmOpen)
+            {
+                double advance = (Time.unscaledDeltaTime * _playbackSpeed) / _fixedDeltaTime;
+                _localFrameCursor += advance;
+
+                if (_localFrameCursor >= frameCount)
+                {
+                    if (_isMultiLevel && _playbackPosIndex + 1 < _playbackSegments.Count)
+                    {
+                        string err;
+                        if (!LoadSegmentAtFrame(_playbackPosIndex + 1, 0, out err))
+                        {
+                            ReplayLog.Error("TwilightReplay: failed to chain next segment: " + err);
+                            Stop(true);
+                        }
+                        return;
+                    }
+                    else
+                    {
+                        _localFrameCursor = Math.Max(0, frameCount - 1);
+                        _isPaused = true;
+                    }
+                }
+            }
+
+            int maxIdx = frameCount - 1;
+            _localFrameInt = Mathf.Clamp((int)Math.Floor(_localFrameCursor), 0, maxIdx);
+            _localFrameFrac = (float)(_localFrameCursor - _localFrameInt);
+            if (_localFrameInt >= maxIdx)
+                _localFrameFrac = 0f;
+        }
+
+        /// <summary>
+        /// Called from Harmony prefix on <c>ReplayRecorder.Play</c> for each active <see cref="NetScope"/>.
+        /// Matches <c>NetPlayer</c> by type rather than raw <c>netId</c> (Appendix C.2).
+        /// </summary>
+        public void OnPlayScope(NetScope scope)
+        {
+            if (!IsPlaying || _loadingSegment || scope == null || scope.exitingLevel)
+                return;
+
+            NetFrames frames = FindFramesForScope(scope);
+            if (frames == null)
+                return;
+
+            bool isPlayer = scope is NetPlayer;
+            if (isPlayer)
+                _playerScopeMatchedThisTick = true;
+
+            scope.RenderState(frames, _localFrameInt, _localFrameFrac);
+
+            if (!_isPaused && !_exitConfirmOpen && !_forceApplyStateNextTick && _localFrameInt > _lastPlayedFrameInt)
+            {
+                scope.PlaybackEvents(frames, _lastPlayedFrameInt, _localFrameInt);
+            }
+        }
+
+        private void Update()
+        {
+            if (!IsPlaying)
+                return;
+
+            if (MenuSystem.keyboardState != KeyboardState.None)
+                return;
+
+            if (_exitConfirmOpen)
+                return;
+
+            if (ConfigService.Instance == null)
+                return;
+
+            SettingsModel s = ConfigService.Instance.Settings;
+            if (Input.GetKeyDown(s.KeyPlayPause))
+                TogglePause();
+            if (Input.GetKeyDown(s.KeyToggleHud))
+                _hudVisible = !_hudVisible;
+            if (Input.GetKeyDown(s.KeyFramePrev))
+                StepFrames(-1);
+            if (Input.GetKeyDown(s.KeyFrameNext))
+                StepFrames(1);
+            if (Input.GetKeyDown(s.KeyCycleCamera))
+                CycleCameraMode();
+            if (Input.GetKeyDown(s.KeySpeedDown))
+                CycleSpeed(-1);
+            if (Input.GetKeyDown(s.KeySpeedUp))
+                CycleSpeed(1);
+        }
+
+        private void LateUpdate()
+        {
+            if (!IsPlaying || _loadingSegment || _activePayload == null)
+                return;
+
+            int frameCount = GetEffectiveFrameCount();
+            if (frameCount <= 0)
+                return;
+
+            int maxIdx = frameCount - 1;
+            int idx0 = Mathf.Clamp(_localFrameInt, 0, maxIdx);
+            int idx1 = Mathf.Clamp(idx0 + 1, 0, maxIdx);
+
+            ReplayFrame f0 = _activePayload.Frames[idx0];
+            ReplayFrame f1 = _activePayload.Frames[idx1];
+
+            CurrentInputSnapshot = f0.Input;
+
+            Human human = Human.Localplayer;
+            if (human != null)
+            {
+                RagdollPoseUtil.ApplyPose(human, f0.Pose, f1.Pose, _localFrameFrac, !_playerScopeMatchedThisTick);
+
+                if (!_cameraController.IsAttached && human.player != null && human.player.cameraController != null)
+                    _cameraController.Attach(human.player.cameraController);
+
+                _cameraController.UpdateCamera(human, f0.Camera, f1.Camera, _localFrameFrac, PointerOverHud, _exitConfirmOpen);
+            }
+
+            _lastPlayedFrameInt = _localFrameInt;
+            _forceApplyStateNextTick = false;
+        }
+
+        private bool LoadSegmentAtFrame(int playbackPosIndex, int localFrame, out string error)
+        {
+            error = null;
+            if (_activeEntry == null || playbackPosIndex < 0 || playbackPosIndex >= _playbackSegments.Count)
+            {
+                error = "Invalid playback segment target.";
+                return false;
+            }
+
+            PlaybackSegmentSlot slot = _playbackSegments[playbackPosIndex];
+            SegmentPayload payload;
+            if (!TwrFormat.TryReadSegmentPayload(_activeEntry.FilePath, slot.Manifest, out payload, out error))
+                return false;
+
+            ReleaseSegmentFrames();
+            _activePayload = payload;
+            _playbackPosIndex = playbackPosIndex;
+            _pendingStartLocalFrame = localFrame;
+            _loadingSegment = true;
+            _playerScopeMatchedThisTick = false;
+            BuildSegmentNetFrames(payload);
+
+            // Detach camera from old player instance before level unload.
+            _cameraController.Detach();
+            Physics.autoSimulation = false;
+
+            LaunchSegmentLevel(slot.Manifest);
+            return true;
+        }
+
+        private void LaunchSegmentLevel(SegmentManifest seg)
+        {
+            if (Game.instance == null || App.instance == null)
+            {
+                ReplayLog.Error("TwilightReplay: Game.instance or App.instance is null; cannot launch level.");
+                return;
+            }
+
+            // Always reset currentLevelNumber so Game.LoadLevel never skips reloading the same level (Appendix C.3).
+            Game.instance.currentLevelNumber = -1;
+
+            var levelType = (WorkshopItemSource)seg.levelType;
+            switch (levelType)
+            {
+                case WorkshopItemSource.BuiltIn:
+                    Game.instance.workshopLevel = null;
+                    Game.instance.workshopLevelIsCustom = false;
+                    App.instance.LaunchSinglePlayer((ulong)seg.levelNumber, WorkshopItemSource.BuiltIn, 0, 0);
+                    break;
+
+                case WorkshopItemSource.EditorPick:
+                    Game.instance.workshopLevel = null;
+                    Game.instance.workshopLevelIsCustom = false;
+                    App.instance.LaunchSinglePlayer((ulong)seg.levelNumber, WorkshopItemSource.EditorPick, 0, 0);
+                    break;
+
+                case WorkshopItemSource.Subscription:
+                    App.instance.LaunchSinglePlayer(seg.GetWorkshopId(), WorkshopItemSource.Subscription, 0, 0);
+                    break;
+
+                case WorkshopItemSource.LocalWorkshop:
+                    if (WorkshopRepository.instance != null)
+                        WorkshopRepository.instance.ReloadLocalLevels();
+                    App.instance.LaunchCustomLevel(seg.levelFolder, WorkshopItemSource.LocalWorkshop, 0, 0);
+                    break;
+
+                default:
+                    Game.instance.workshopLevel = null;
+                    Game.instance.workshopLevelIsCustom = false;
+                    App.instance.LaunchSinglePlayer((ulong)Math.Max(0, seg.levelNumber), WorkshopItemSource.BuiltIn, 0, 0);
+                    break;
+            }
+        }
+
+        private void BuildSegmentNetFrames(SegmentPayload payload)
+        {
+            _playerFrames = new NetFrames();
+            _sceneFrames.Clear();
+
+            if (payload == null || payload.Frames == null)
+                return;
+
+            for (int f = 0; f < payload.Frames.Count; f++)
+            {
+                ReplayFrame frame = payload.Frames[f];
+                if (frame == null || frame.Scopes == null)
+                    continue;
+
+                for (int s = 0; s < frame.Scopes.Count; s++)
+                {
+                    ScopeFrameData sc = frame.Scopes[s];
+                    if (sc == null)
+                        continue;
+
+                    NetFrames target;
+                    if (sc.Kind == ScopeKind.Player)
+                    {
+                        target = _playerFrames;
+                    }
+                    else
+                    {
+                        if (!_sceneFrames.TryGetValue(sc.OriginalNetId, out target))
+                        {
+                            target = new NetFrames();
+                            _sceneFrames[sc.OriginalNetId] = target;
+                        }
+                    }
+
+                    if (sc.StateBitLength > 0 && sc.StateBytes != null && sc.StateBytes.Length > 0)
+                    {
+                        NetStream stateStream = NetStream.AllocStream(sc.StateBytes, -1, 0, false, false);
+                        target.PushState(f, stateStream);
+                    }
+
+                    if (sc.EventBitLength > 0 && sc.EventBytes != null && sc.EventBytes.Length > 0)
+                    {
+                        NetStream eventStream = NetStream.AllocStream(sc.EventBytes, -1, 0, false, false);
+                        target.PushEvents(f, eventStream);
+                    }
+                }
+            }
+        }
+
+        private void ReleaseSegmentFrames()
+        {
+            ReleaseNetFrames(_playerFrames);
+            _playerFrames = null;
+
+            foreach (KeyValuePair<uint, NetFrames> kv in _sceneFrames)
+            {
+                ReleaseNetFrames(kv.Value);
+            }
+            _sceneFrames.Clear();
+        }
+
+        private static void ReleaseNetFrames(NetFrames frames)
+        {
+            if (frames == null)
+                return;
+
+            lock (frames.framesLock)
+            {
+                for (int i = 0; i < frames.frameQueue.Count; i++)
+                {
+                    if (frames.frameQueue[i].stream != null)
+                        frames.frameQueue[i].stream.Release();
+                }
+                frames.frameQueue.Clear();
+
+                for (int i = 0; i < frames.eventQueue.Count; i++)
+                {
+                    if (frames.eventQueue[i].stream != null)
+                        frames.eventQueue[i].stream.Release();
+                }
+                frames.eventQueue.Clear();
+            }
+        }
+
+        private NetFrames FindFramesForScope(NetScope scope)
+        {
+            if (scope is NetPlayer)
+                return _playerFrames;
+
+            NetFrames frames;
+            if (_sceneFrames.TryGetValue(scope.netId, out frames))
+                return frames;
+
+            return null;
+        }
+
+        private static void SyncScopeMasterStates()
+        {
+            if (NetScope.all == null || NetGame.isServer || ReplayRecorder.isRecording)
+                return;
+
+            for (int i = 0; i < NetScope.all.Count; i++)
+            {
+                NetScope scope = NetScope.all[i];
+                if (scope == null || scope.exitingLevel)
+                    continue;
+                scope.Collect();
+            }
+        }
+
+        private void ForceRenderAllScopesImmediate()
+        {
+            _playerScopeMatchedThisTick = false;
+            if (NetScope.all == null)
+                return;
+
+            for (int i = 0; i < NetScope.all.Count; i++)
+            {
+                NetScope scope = NetScope.all[i];
+                if (scope == null || scope.exitingLevel)
+                    continue;
+                NetFrames frames = FindFramesForScope(scope);
+                if (frames == null)
+                    continue;
+                if (scope is NetPlayer)
+                    _playerScopeMatchedThisTick = true;
+                scope.RenderState(frames, _localFrameInt, _localFrameFrac);
+            }
+        }
+
+        private int GetEffectiveFrameCount()
+        {
+            if (_activePayload == null || _activePayload.Frames == null)
+                return 0;
+            int payloadCount = _activePayload.Frames.Count;
+            if (_playbackPosIndex >= 0 && _playbackPosIndex < _playbackSegments.Count)
+            {
+                int slotCount = _playbackSegments[_playbackPosIndex].FrameCount;
+                if (slotCount > 0 && slotCount < payloadCount)
+                    return slotCount;
+            }
+            return payloadCount;
+        }
+
+        private static string ResolveSegmentLabel(SegmentManifest seg, int index)
+        {
+            if (seg != null)
+            {
+                if (!string.IsNullOrEmpty(seg.displayName))
+                    return seg.displayName;
+                if (!string.IsNullOrEmpty(seg.machineLevelId))
+                    return seg.machineLevelId;
+            }
+            return "Level " + (index + 1);
+        }
+    }
+}

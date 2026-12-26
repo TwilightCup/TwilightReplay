@@ -1,0 +1,22 @@
+<Project>
+
+  <!--
+    Machine-local reference locations are kept out of the repository.
+    Create Directory.Build.user.props (gitignored) to set GAME_MANAGED,
+    BEPINEX_CORE, and HSRTIMER_DLL for this machine, or export those variables
+    in the environment before invoking `dotnet build`.
+  -->
+  <Import Project="Directory.Build.user.props" Condition="Exists('Directory.Build.user.props')" />
+
+  <PropertyGroup>
+    <HSRTIMER_DLL Condition=" '$(HSRTIMER_DLL)' == '' and Exists('$(MSBuildThisFileDirectory)../HSRTimer/src/HSRTimer/bin/Debug/netstandard2.0/HSRTimer.dll') ">$(MSBuildThisFileDirectory)../HSRTimer/src/HSRTimer/bin/Debug/netstandard2.0/HSRTimer.dll</HSRTIMER_DLL>
+  </PropertyGroup>
+
+  <Target Name="CheckReferencePaths" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition=" '$(GAME_MANAGED)' == '' or '$(BEPINEX_CORE)' == '' "
+           Text="GAME_MANAGED and BEPINEX_CORE must be set. Create Directory.Build.user.props (see .gitignore) or export them before building." />
+    <Error Condition=" '$(HSRTIMER_DLL)' == '' or !Exists('$(HSRTIMER_DLL)') "
+           Text="HSRTIMER_DLL must point to a built HSRTimer.dll. Build HSRTimer first or set HSRTIMER_DLL in Directory.Build.user.props." />
+  </Target>
+
+</Project>

@@ -1,0 +1,560 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using HSRTimer;
+using HumanAPI;
+using I2.Loc;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+using Button = UnityEngine.UI.Button;
+
+namespace TwilightReplay
+{
+    /// <summary>
+    /// Shared utilities for OS folder launching, level key resolution, and
+    /// native uGUI / TextMeshPro element construction matching Human: Fall Flat.
+    /// </summary>
+    internal static class UiUtil
+    {
+        private static TMP_FontAsset _cachedCjkFont;
+        private static TMP_FontAsset _cachedUiFont;
+
+        /// <summary>
+        /// CJK sample characters used to pick the best in-game TMP font asset
+        /// when displaying localized Simplified Chinese text.
+        /// </summary>
+        private const string CjkSample = "回放关卡刷新返回播放删除导出分类单关多关玩家时间日期状态全部最快最新";
+
+        /// <summary>
+        /// Opens the given directory in the operating system's file manager.
+        /// Ensures the directory exists first and never throws.
+        /// </summary>
+        public static bool OpenDirectory(string path, out string error)
+        {
+            error = null;
+            if (string.IsNullOrEmpty(path) || path.Trim().Length == 0)
+            {
+                error = "Directory path is empty.";
+                return false;
+            }
+
+            try
+            {
+                string fullPath = Path.GetFullPath(path.Trim());
+                if (!Directory.Exists(fullPath))
+                    Directory.CreateDirectory(fullPath);
+
+                RuntimePlatform platform = Application.platform;
+                if (platform == RuntimePlatform.WindowsPlayer || platform == RuntimePlatform.WindowsEditor)
+                {
+                    Process.Start("explorer.exe", "\"" + fullPath + "\"");
+                    return true;
+                }
+                if (platform == RuntimePlatform.OSXPlayer || platform == RuntimePlatform.OSXEditor)
+                {
+                    Process.Start("open", "\"" + fullPath + "\"");
+                    return true;
+                }
+                if (platform == RuntimePlatform.LinuxPlayer || platform == RuntimePlatform.LinuxEditor)
+                {
+                    try
+                    {
+                        var psi = new ProcessStartInfo("xdg-open", "\"" + fullPath + "\"");
+                        psi.UseShellExecute = false;
+                        Process.Start(psi);
+                        return true;
+                    }
+                    catch
+                    {
+                        // Fall through to Application.OpenURL fallback.
+                    }
+                }
+
+                string uri = fullPath.Replace('\\', '/');
+                if (!uri.StartsWith("/", StringComparison.Ordinal))
+                    uri = "/" + uri;
+                Application.OpenURL("file://" + uri);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                ReplayLog.Warn("TwilightReplay: failed to open directory '" + path + "': " + ex.Message);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Resolves the stable single-level key for a menu <see cref="WorkshopLevelMetadata"/>,
+        /// delegating to <see cref="LevelIdentity.MetadataLevelKey"/> with safe fallbacks.
+        /// </summary>
+        public static string ResolveLevelKey(WorkshopLevelMetadata meta)
+        {
+            if (meta == null)
+                return null;
+
+            try
+            {
+                string key = LevelIdentity.MetadataLevelKey(meta.levelType, unchecked((int)meta.workshopId), meta);
+                if (!string.IsNullOrEmpty(key))
+                    return key;
+            }
+            catch (Exception ex)
+            {
+                ReplayLog.Warn("TwilightReplay: MetadataLevelKey failed: " + ex.Message);
+            }
+
+            if (meta.workshopId != 0UL)
+                return LevelIdentity.SanitizeId(meta.workshopId.ToString());
+
+            if (!string.IsNullOrEmpty(meta.folder))
+            {
+                string folderName = Path.GetFileName(meta.folder.TrimEnd('/', '\\'));
+                if (!string.IsNullOrEmpty(folderName))
+                    return LevelIdentity.SanitizeId(folderName);
+            }
+
+            if (!string.IsNullOrEmpty(meta.title))
+                return LevelIdentity.SanitizeId(meta.title);
+
+            return null;
+        }
+
+        /// <summary>
+        /// Ensures the parent Canvas of <paramref name="transform"/> has a
+        /// <see cref="GraphicRaycaster"/> so pointer clicks and scroll wheels work.
+        /// HFF's "Menu" Canvas ships without one by default (Appendix C.5).
+        /// </summary>
+        public static void EnsureGraphicRaycaster(Transform transform)
+        {
+            if (transform == null)
+                return;
+
+            Canvas canvas = transform.GetComponentInParent<Canvas>();
+            if (canvas != null && canvas.GetComponent<GraphicRaycaster>() == null)
+                canvas.gameObject.AddComponent<GraphicRaycaster>();
+        }
+
+        /// <summary>
+        /// Creates a child GameObject with a <see cref="RectTransform"/> under <paramref name="parent"/>.
+        /// </summary>
+        public static GameObject NewUiObject(string name, Transform parent)
+        {
+            var go = new GameObject(name, typeof(RectTransform));
+            if (parent != null)
+                go.transform.SetParent(parent, false);
+            return go;
+        }
+
+        /// <summary>
+        /// Stretches a <see cref="RectTransform"/> to fill its parent with optional padding.
+        /// </summary>
+        public static void Stretch(RectTransform rt, float left = 0f, float bottom = 0f, float right = 0f, float top = 0f)
+        {
+            if (rt == null)
+                return;
+            rt.anchorMin = Vector2.zero;
+            rt.anchorMax = Vector2.one;
+            rt.offsetMin = new Vector2(left, bottom);
+            rt.offsetMax = new Vector2(-right, -top);
+        }
+
+        /// <summary>
+        /// Finds the best available native TMP font from <see cref="MenuSystem"/> or loaded assets.
+        /// </summary>
+        public static TMP_FontAsset FindUiFont()
+        {
+            if (_cachedUiFont != null && _cachedUiFont)
+                return _cachedUiFont;
+
+            if (MenuSystem.instance != null)
+            {
+                TextMeshProUGUI[] texts = MenuSystem.instance.GetComponentsInChildren<TextMeshProUGUI>(true);
+                for (int i = 0; i < texts.Length; i++)
+                {
+                    if (texts[i] != null && texts[i].font != null)
+                    {
+                        _cachedUiFont = texts[i].font;
+                        break;
+                    }
+                }
+            }
+
+            if (_cachedUiFont == null || !_cachedUiFont)
+                _cachedUiFont = TMP_Settings.defaultFontAsset;
+
+            return _cachedUiFont;
+        }
+
+        /// <summary>
+        /// Swaps <paramref name="tmp"/>'s font to an in-game CJK-capable TMP_FontAsset
+        /// if the current font lacks glyphs for the displayed string.
+        /// </summary>
+        public static void EnsureFontForText(TMP_Text tmp)
+        {
+            if (tmp == null || !tmp)
+                return;
+
+            if (tmp.font == null)
+            {
+                TMP_FontAsset baseFont = FindUiFont();
+                if (baseFont != null)
+                    tmp.font = baseFont;
+            }
+
+            string text = tmp.text;
+            if (string.IsNullOrEmpty(text))
+                return;
+
+            if (tmp.font != null && tmp.font.HasCharacters(text))
+                return;
+
+            TMP_FontAsset cjk = GetGameCjkFont();
+            if (cjk != null && cjk.HasCharacters(text))
+            {
+                tmp.font = cjk;
+                return;
+            }
+
+            if (cjk != null && ContainsNonAscii(text))
+                tmp.font = cjk;
+        }
+
+        private static bool ContainsNonAscii(string s)
+        {
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (s[i] > 127)
+                    return true;
+            }
+            return false;
+        }
+
+        private static TMP_FontAsset GetGameCjkFont()
+        {
+            if (_cachedCjkFont != null && _cachedCjkFont)
+                return _cachedCjkFont;
+
+            TMP_FontAsset[] fonts = Resources.FindObjectsOfTypeAll<TMP_FontAsset>();
+            TMP_FontAsset best = null;
+            int bestScore = 0;
+
+            for (int i = 0; i < fonts.Length; i++)
+            {
+                TMP_FontAsset fa = fonts[i];
+                if (fa == null || !fa)
+                    continue;
+                int score = 0;
+                for (int c = 0; c < CjkSample.Length; c++)
+                {
+                    if (fa.HasCharacter(CjkSample[c]))
+                        score++;
+                }
+                if (score > bestScore)
+                {
+                    bestScore = score;
+                    best = fa;
+                }
+            }
+
+            if (best != null && bestScore > 0)
+                _cachedCjkFont = best;
+
+            return _cachedCjkFont;
+        }
+
+        /// <summary>
+        /// Creates a <see cref="TextMeshProUGUI"/> label configured with clean contrast and font fallback.
+        /// </summary>
+        public static TextMeshProUGUI CreateLabel(
+            string name,
+            Transform parent,
+            string text,
+            float fontSize,
+            Color color,
+            TextAlignmentOptions alignment = TextAlignmentOptions.Left,
+            bool bold = false)
+        {
+            GameObject go = NewUiObject(name, parent);
+            var tmp = go.AddComponent<TextMeshProUGUI>();
+            TMP_FontAsset font = FindUiFont();
+            if (font != null)
+                tmp.font = font;
+            tmp.fontSize = fontSize;
+            tmp.color = color;
+            tmp.alignment = alignment;
+            tmp.enableAutoSizing = false;
+            tmp.fontStyle = bold ? FontStyles.Bold : FontStyles.Normal;
+            tmp.raycastTarget = false;
+            tmp.overflowMode = TextOverflowModes.Ellipsis;
+            tmp.text = text ?? "";
+            EnsureFontForText(tmp);
+            return tmp;
+        }
+
+        /// <summary>
+        /// Strips all <c>I2.Loc.Localize</c> components from a GameObject hierarchy so
+        /// HFF's localization never overwrites cloned button labels.
+        /// </summary>
+        public static void StripLocalizeComponents(GameObject go)
+        {
+            if (go == null)
+                return;
+
+            Localize[] locs = go.GetComponentsInChildren<Localize>(true);
+            for (int i = 0; i < locs.Length; i++)
+            {
+                if (locs[i] != null)
+                    UnityEngine.Object.DestroyImmediate(locs[i]);
+            }
+        }
+
+        /// <summary>
+        /// Sets the label text of a cloned or custom button (supports TMP and legacy UI Text).
+        /// </summary>
+        public static void SetButtonText(GameObject buttonGo, string text)
+        {
+            if (buttonGo == null || !buttonGo)
+                return;
+
+            TextMeshProUGUI tmp = buttonGo.GetComponentInChildren<TextMeshProUGUI>(true);
+            if (tmp != null && tmp)
+            {
+                tmp.text = text ?? "";
+                EnsureFontForText(tmp);
+                return;
+            }
+
+            Text legacy = buttonGo.GetComponentInChildren<Text>(true);
+            if (legacy != null && legacy)
+                legacy.text = text ?? "";
+        }
+
+        /// <summary>
+        /// Finds a safe template button on <see cref="LevelSelectMenu2"/> suitable for cloning.
+        /// Avoids BackButton when possible to prevent inherited back-transition listeners.
+        /// </summary>
+        public static GameObject FindTemplateButton(LevelSelectMenu2 preferred)
+        {
+            LevelSelectMenu2 lsm2 = preferred;
+            if (lsm2 == null && MenuSystem.instance != null)
+            {
+                LevelSelectMenu2[] all = MenuSystem.instance.GetComponentsInChildren<LevelSelectMenu2>(true);
+                if (all != null && all.Length > 0)
+                    lsm2 = all[0];
+            }
+            if (lsm2 == null)
+                return null;
+
+            GameObject[] candidates =
+            {
+                lsm2.ShowSubscribedLevelButton,
+                lsm2.ShowLocalLevelButton,
+                lsm2.showCustomButton,
+                lsm2.showSubscribedButton,
+                lsm2.PlayButton,
+                lsm2.BackButton
+            };
+
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                if (candidates[i] != null && candidates[i])
+                    return candidates[i];
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Creates a clean flat dark-styled uGUI button with hover/press/disabled colors.
+        /// Ideal for compact toolbars, category tabs, and list rows.
+        /// </summary>
+        public static Button CreateStyledButton(
+            string name,
+            Transform parent,
+            string text,
+            float fontSize,
+            Color normalBg,
+            Color textColor,
+            out TextMeshProUGUI label,
+            TextAlignmentOptions alignment = TextAlignmentOptions.Center,
+            bool bold = false)
+        {
+            GameObject go = NewUiObject(name, parent);
+            var img = go.AddComponent<RawImage>();
+            img.texture = Texture2D.whiteTexture;
+            img.color = Color.white;
+
+            var btn = go.AddComponent<Button>();
+            btn.targetGraphic = img;
+            btn.transition = Selectable.Transition.ColorTint;
+            ColorBlock colors = btn.colors;
+            colors.normalColor = normalBg;
+            colors.highlightedColor = Brighten(normalBg, 0.16f);
+            colors.pressedColor = Brighten(normalBg, 0.28f);
+            colors.disabledColor = new Color(normalBg.r, normalBg.g, normalBg.b, normalBg.a * 0.4f);
+            colors.colorMultiplier = 1f;
+            colors.fadeDuration = 0.08f;
+            btn.colors = colors;
+
+            Navigation nav = btn.navigation;
+            nav.mode = Navigation.Mode.None;
+            btn.navigation = nav;
+
+            label = CreateLabel("Label", go.transform, text, fontSize, textColor, alignment, bold);
+            Stretch(label.rectTransform, 8f, 2f, 8f, 2f);
+
+            return btn;
+        }
+
+        /// <summary>
+        /// Clones a native HFF button if available, stripping localization and listeners;
+        /// falls back to <see cref="CreateStyledButton"/> if no template is found.
+        /// </summary>
+        public static Button CloneOrCreateButton(
+            GameObject template,
+            string name,
+            Transform parent,
+            string text,
+            float fontSize,
+            Action onClick)
+        {
+            Button btn;
+            if (template != null && template)
+            {
+                GameObject go = UnityEngine.Object.Instantiate(template, parent, false);
+                go.name = name;
+                StripLocalizeComponents(go);
+                go.SetActive(true);
+
+                btn = go.GetComponentInChildren<Button>(true);
+                if (btn == null)
+                    btn = go.AddComponent<Button>();
+
+                btn.onClick = new Button.ButtonClickedEvent();
+                TextMeshProUGUI tmp = go.GetComponentInChildren<TextMeshProUGUI>(true);
+                if (tmp != null)
+                {
+                    tmp.fontSize = fontSize;
+                    tmp.enableAutoSizing = false;
+                    tmp.text = text ?? "";
+                    EnsureFontForText(tmp);
+                }
+                else
+                {
+                    SetButtonText(go, text);
+                }
+            }
+            else
+            {
+                TextMeshProUGUI lbl;
+                btn = CreateStyledButton(
+                    name,
+                    parent,
+                    text,
+                    fontSize,
+                    new Color(0.18f, 0.22f, 0.28f, 0.92f),
+                    Color.white,
+                    out lbl);
+            }
+
+            if (onClick != null)
+                btn.onClick.AddListener(() => onClick());
+
+            return btn;
+        }
+
+        /// <summary>
+        /// Builds a vertically scrollable container using <see cref="ScrollRect"/>,
+        /// <see cref="RectMask2D"/>, <see cref="VerticalLayoutGroup"/>, and <see cref="ContentSizeFitter"/>.
+        /// </summary>
+        public static ScrollRect CreateVerticalScrollView(
+            string name,
+            Transform parent,
+            Color backgroundColor,
+            float spacing,
+            RectOffset padding,
+            out RectTransform content)
+        {
+            GameObject root = NewUiObject(name, parent);
+            var bg = root.AddComponent<RawImage>();
+            bg.texture = Texture2D.whiteTexture;
+            bg.color = backgroundColor;
+            bg.raycastTarget = true;
+
+            var scroll = root.AddComponent<ScrollRect>();
+            scroll.horizontal = false;
+            scroll.vertical = true;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 32f;
+
+            GameObject viewport = NewUiObject("Viewport", root.transform);
+            RectTransform vpRt = viewport.GetComponent<RectTransform>();
+            Stretch(vpRt);
+            var vpImg = viewport.AddComponent<RawImage>();
+            vpImg.texture = Texture2D.whiteTexture;
+            vpImg.color = new Color(0f, 0f, 0f, 0f);
+            vpImg.raycastTarget = true;
+            viewport.AddComponent<RectMask2D>();
+
+            GameObject contentGo = NewUiObject("Content", viewport.transform);
+            content = contentGo.GetComponent<RectTransform>();
+            content.anchorMin = new Vector2(0f, 1f);
+            content.anchorMax = new Vector2(1f, 1f);
+            content.pivot = new Vector2(0.5f, 1f);
+            content.anchoredPosition = Vector2.zero;
+            content.sizeDelta = new Vector2(0f, 0f);
+
+            var vlg = contentGo.AddComponent<VerticalLayoutGroup>();
+            vlg.spacing = spacing;
+            vlg.padding = padding ?? new RectOffset(4, 4, 4, 4);
+            vlg.childAlignment = TextAnchor.UpperLeft;
+            vlg.childForceExpandWidth = true;
+            vlg.childForceExpandHeight = false;
+
+            var fitter = contentGo.AddComponent<ContentSizeFitter>();
+            fitter.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+            fitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+            scroll.viewport = vpRt;
+            scroll.content = content;
+            return scroll;
+        }
+
+        /// <summary>
+        /// Updates the target graphic normal color of a styled button (for selection highlights).
+        /// </summary>
+        public static void SetButtonColor(Button btn, Color normalBg)
+        {
+            if (btn == null)
+                return;
+            ColorBlock colors = btn.colors;
+            colors.normalColor = normalBg;
+            colors.highlightedColor = Brighten(normalBg, 0.16f);
+            colors.pressedColor = Brighten(normalBg, 0.28f);
+            btn.colors = colors;
+        }
+
+        /// <summary>
+        /// Formats an ISO UTC timestamp string into compact local/UTC display form (<c>YYYY-MM-DD HH:mm</c>).
+        /// </summary>
+        public static string FormatDateShort(string createdUtc)
+        {
+            if (string.IsNullOrEmpty(createdUtc))
+                return "-";
+            DateTime dt;
+            if (DateTime.TryParse(createdUtc, out dt))
+                return dt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+            return createdUtc.Length > 16 ? createdUtc.Substring(0, 16) : createdUtc;
+        }
+
+        private static Color Brighten(Color c, float amount)
+        {
+            return new Color(
+                Mathf.Clamp01(c.r + amount),
+                Mathf.Clamp01(c.g + amount),
+                Mathf.Clamp01(c.b + amount),
+                Mathf.Clamp01(c.a + (amount * 0.5f)));
+        }
+    }
+}
