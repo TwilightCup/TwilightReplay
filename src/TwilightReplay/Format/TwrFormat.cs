@@ -189,7 +189,7 @@ namespace TwilightReplay
 
                     byte[] manifestBytes = br.ReadBytes((int)manifestLen);
                     string json = Utf8NoBom.GetString(manifestBytes);
-                    ReplayManifest parsed = JsonUtility.FromJson<ReplayManifest>(json);
+                    ReplayManifest parsed = ManifestJson.Parse(json);
                     if (parsed == null)
                     {
                         error = "Failed to deserialize JSON manifest.";
@@ -346,7 +346,7 @@ namespace TwilightReplay
 
         private static byte[] StabilizeManifestBytes(ReplayManifest manifest, byte[][] compressedBlobs)
         {
-            byte[] manifestBytes = Utf8NoBom.GetBytes(JsonUtility.ToJson(manifest, false));
+            byte[] manifestBytes = Utf8NoBom.GetBytes(ManifestJson.Write(manifest));
             int maxLen = manifestBytes.Length;
 
             // Two-pass (up to 5 passes) offset stabilization because decimal digit counts
@@ -360,7 +360,7 @@ namespace TwilightReplay
                     cursor += compressedBlobs[i].Length;
                 }
 
-                byte[] updated = Utf8NoBom.GetBytes(JsonUtility.ToJson(manifest, false));
+                byte[] updated = Utf8NoBom.GetBytes(ManifestJson.Write(manifest));
                 if (updated.Length == manifestBytes.Length)
                     return updated;
 
@@ -377,7 +377,7 @@ namespace TwilightReplay
                 finalCursor += compressedBlobs[i].Length;
             }
 
-            byte[] finalBytes = Utf8NoBom.GetBytes(JsonUtility.ToJson(manifest, false));
+            byte[] finalBytes = Utf8NoBom.GetBytes(ManifestJson.Write(manifest));
             if (finalBytes.Length < maxLen)
             {
                 byte[] padded = new byte[maxLen];
