@@ -11,6 +11,7 @@ This file contains user-facing release notes for TwilightReplay. Only changes th
   - Added automatic recording with configurable save policies (`Save on any pass` and `Save on PB`) powered by HSRTimer's unified PB, timing, validity, and tag-category system.
   - Added multi-level replay recording (including inter-level falling and loading motion) with logical single-level mapping, prefix inclusion across `Aztec%`, `Dark%`, `Steam%`, and `Any%`, standalone single-level `.twr` export, and runner name tagging for sharing.
   - Added full-scene replay playback with play/pause, scrubbable timeline, per-level boundary markers, speed presets (`0.25x`–`4x`), single-frame stepping, three camera modes (Original Runner, Free Orbit Follow, Full Freecam), ESC exit confirmation, and optional `TwilightInputOverlay` synchronization.
+  - Added live `HSRTimer` HUD synchronization during replay playback via `HudDisplayOverride`, displaying the replay's game time, segment time, previous/cumulative segment totals, state, recorded tags, and invalid reasons without affecting live timer state.
   - Added a local single-level replay list overlaid on the level preview image in `LevelSelectMenu2` plus a top-bar **Replays** button opening a dedicated native `ReplaysMenu` browser.
   - Added an HSRTimer settings panel tab (`en` and `zh-Hans` localization), an opt-in debug logging toggle with runtime performance diagnostics, and in-game dev console commands (`replay ...` / `twr ...`).
 - **Contributors:** _To be filled from PRs merged into dev._

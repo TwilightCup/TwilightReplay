@@ -42,13 +42,24 @@ namespace TwilightReplay
             public int OriginalSegmentIndex;
             public SegmentManifest Manifest;
             public int FrameCount;
+            public int PlayableFrameCount;
             public int GlobalStartFrame;
             public long StartCumulativeMs;
+            public long EndCumulativeMs;
+            public long StartCumulativeTicks;
+            public double StartCumulativePauseSec;
+            public double SegmentDurationSec;
+            public double StartCumulativeSec;
+            public double EndCumulativeSec;
+            public string[] AccumulatedInvalidReasons;
         }
+
+        private static readonly string[] EmptyStrings = new string[0];
 
         private readonly List<PlaybackSegmentSlot> _playbackSegments = new List<PlaybackSegmentSlot>();
         private readonly List<LevelBoundaryMarker> _levelMarkers = new List<LevelBoundaryMarker>();
         private readonly ReplayCameraController _cameraController = new ReplayCameraController();
+        private readonly HudDisplaySnapshot _hudSnapshot = new HudDisplaySnapshot();
 
         private ReplayFileEntry _activeEntry;
         private ReplayManifest _activeManifest;
@@ -76,6 +87,8 @@ namespace TwilightReplay
         private bool _forceApplyStateNextTick;
         private float _fixedDeltaTime = 1f / 60f;
         private bool _suppressionRegistered;
+        private string[] _displayEnabledTags = EmptyStrings;
+        private bool _reachedPlaybackEnd;
 
         // Playback performance diagnostics (only populated when ReplayLog.IsDebugEnabled).
         private long _perfSceneLoadStartTs;
@@ -219,12 +232,27 @@ namespace TwilightReplay
         {
             get
             {
-                if (_playbackSegments.Count == 0 || _playbackPosIndex < 0 || _playbackPosIndex >= _playbackSegments.Count)
+                double gameTimeSec, segmentSec;
+                double? lastSegmentSec, totalAtLastSegmentSec;
+                GameState displayState;
+                PlaybackSegmentSlot activeSlot;
+                if (!ComputeCurrentTiming(out gameTimeSec, out segmentSec, out lastSegmentSec, out totalAtLastSegmentSec, out displayState, out activeSlot))
                     return 0L;
+                return (long)Math.Round(gameTimeSec * 1000.0);
+            }
+        }
 
-                PlaybackSegmentSlot slot = _playbackSegments[_playbackPosIndex];
-                double localSec = _localFrameCursor * _fixedDeltaTime;
-                return slot.StartCumulativeMs + (long)Math.Round(localSec * 1000.0);
+        public long CurrentSegmentElapsedMs
+        {
+            get
+            {
+                double gameTimeSec, segmentSec;
+                double? lastSegmentSec, totalAtLastSegmentSec;
+                GameState displayState;
+                PlaybackSegmentSlot activeSlot;
+                if (!ComputeCurrentTiming(out gameTimeSec, out segmentSec, out lastSegmentSec, out totalAtLastSegmentSec, out displayState, out activeSlot))
+                    return 0L;
+                return (long)Math.Round(segmentSec * 1000.0);
             }
         }
 
@@ -265,6 +293,7 @@ namespace TwilightReplay
                 return;
             _suppressionRegistered = true;
             TimerCore.RegisterSuppression(SuppressionSourceId, () => IsPlaying);
+            HudDisplayOverride.Register(SuppressionSourceId, GetHudDisplaySnapshot);
         }
 
         private void UnregisterSuppression()
@@ -273,6 +302,7 @@ namespace TwilightReplay
                 return;
             _suppressionRegistered = false;
             TimerCore.UnregisterSuppression(SuppressionSourceId);
+            HudDisplayOverride.Unregister(SuppressionSourceId);
         }
 
         /// <summary>
@@ -294,30 +324,108 @@ namespace TwilightReplay
             _levelMarkers.Clear();
 
             ReplayManifest manifest = entry.Manifest;
+            _fixedDeltaTime = manifest.fixedDeltaTime > 0f ? manifest.fixedDeltaTime : (1f / 60f);
+
             int count = manifest.segments.Count;
+            bool useManifestCumulative = manifest.segments[0].cumulativeDurationMs > 0L;
+            long cumulativeBaseline = 0L;
+            if (useManifestCumulative)
+            {
+                cumulativeBaseline = manifest.segments[0].cumulativeDurationMs - manifest.segments[0].segmentDurationMs;
+                long prevCheck = 0L;
+                for (int i = 0; i < count; i++)
+                {
+                    SegmentManifest segCheck = manifest.segments[i];
+                    if (segCheck.cumulativeDurationMs <= 0L)
+                    {
+                        useManifestCumulative = false;
+                        break;
+                    }
+                    long normalizedEnd = segCheck.cumulativeDurationMs - cumulativeBaseline;
+                    if (normalizedEnd < prevCheck ||
+                        Math.Abs((normalizedEnd - prevCheck) - Math.Max(0L, segCheck.segmentDurationMs)) > 50L)
+                    {
+                        useManifestCumulative = false;
+                        break;
+                    }
+                    prevCheck = normalizedEnd;
+                }
+            }
+
+            bool allSegmentsClaimValid = true;
+            for (int i = 0; i < count; i++)
+            {
+                if (!manifest.segments[i].isValid)
+                {
+                    allSegmentsClaimValid = false;
+                    break;
+                }
+            }
+
+            string[] manifestInvalidReasons = NormalizeDistinctReasons(manifest.invalidReasons);
+            var accumulatedReasons = new List<string>();
+            var seenReasons = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
             int globalCursor = 0;
-            long cumulativeMs = 0L;
+            long prevEndMs = 0L;
+            long cumulativeTicks = 0L;
 
             for (int i = 0; i < count; i++)
             {
                 SegmentManifest seg = manifest.segments[i];
                 bool isLast = (i == count - 1);
+                int playableFrames = Math.Max(0, seg.playableFrameCount);
                 int frameCount = isLast
-                    ? seg.playableFrameCount
-                    : (seg.playableFrameCount + seg.transitionFrameCount);
+                    ? playableFrames
+                    : (playableFrames + Math.Max(0, seg.transitionFrameCount));
                 if (frameCount < 0) frameCount = 0;
+
+                long segDurationMs = Math.Max(0L, seg.segmentDurationMs);
+                long slotStartMs = prevEndMs;
+                long slotEndMs = useManifestCumulative
+                    ? (seg.cumulativeDurationMs - cumulativeBaseline)
+                    : (prevEndMs + segDurationMs);
+
+                double tickSec = cumulativeTicks * (double)_fixedDeltaTime;
+                double pauseDelta = (slotStartMs / 1000.0) - tickSec;
+                double startPauseSec = Math.Abs(pauseDelta) <= 0.002 ? 0d : Math.Max(0d, pauseDelta);
+
+                string[] slotInvalidReasons;
+                if (!manifest.isValid && allSegmentsClaimValid)
+                {
+                    slotInvalidReasons = manifestInvalidReasons;
+                }
+                else
+                {
+                    if (!seg.isValid)
+                    {
+                        int added = AppendDistinctReasons(accumulatedReasons, seenReasons, seg.invalidReasons);
+                        if (added == 0 && !HasNonEmptyString(seg.invalidReasons))
+                            AppendDistinctReasons(accumulatedReasons, seenReasons, manifestInvalidReasons);
+                    }
+                    slotInvalidReasons = accumulatedReasons.Count > 0 ? accumulatedReasons.ToArray() : EmptyStrings;
+                }
 
                 _playbackSegments.Add(new PlaybackSegmentSlot
                 {
                     OriginalSegmentIndex = i,
                     Manifest = seg,
                     FrameCount = frameCount,
+                    PlayableFrameCount = playableFrames,
                     GlobalStartFrame = globalCursor,
-                    StartCumulativeMs = cumulativeMs
+                    StartCumulativeMs = slotStartMs,
+                    EndCumulativeMs = slotEndMs,
+                    StartCumulativeTicks = cumulativeTicks,
+                    StartCumulativePauseSec = startPauseSec,
+                    SegmentDurationSec = segDurationMs / 1000.0,
+                    StartCumulativeSec = slotStartMs / 1000.0,
+                    EndCumulativeSec = slotEndMs / 1000.0,
+                    AccumulatedInvalidReasons = slotInvalidReasons
                 });
 
                 globalCursor += frameCount;
-                cumulativeMs += seg.segmentDurationMs;
+                prevEndMs = slotEndMs;
+                cumulativeTicks += Math.Max(0L, seg.segmentDurationTicks);
 
                 if (!isLast)
                 {
@@ -326,7 +434,7 @@ namespace TwilightReplay
                         SegmentIndex = i + 1,
                         GlobalFrame = globalCursor,
                         LevelDisplayName = ResolveSegmentLabel(manifest.segments[i + 1], i + 1),
-                        CumulativeMs = cumulativeMs
+                        CumulativeMs = slotEndMs
                     });
                 }
             }
@@ -334,9 +442,12 @@ namespace TwilightReplay
             _activeEntry = entry;
             _activeManifest = manifest;
             _isMultiLevel = count >= 2;
-            _fixedDeltaTime = manifest.fixedDeltaTime > 0f ? manifest.fixedDeltaTime : (1f / 60f);
+            _displayEnabledTags = (manifest.enabledTags != null && manifest.enabledTags.Length > 0)
+                ? SegmentManifest.CloneStrings(manifest.enabledTags)
+                : EmptyStrings;
+            _reachedPlaybackEnd = false;
             TotalGlobalFrames = globalCursor;
-            TotalDurationMs = cumulativeMs > 0L ? cumulativeMs : manifest.totalDurationMs;
+            TotalDurationMs = prevEndMs > 0L ? prevEndMs : manifest.totalDurationMs;
             _playbackSpeed = 1f;
             _isPaused = false;
             _hudVisible = true;
@@ -384,24 +495,54 @@ namespace TwilightReplay
             _levelMarkers.Clear();
 
             ReplayManifest manifest = entry.Manifest;
+            _fixedDeltaTime = manifest.fixedDeltaTime > 0f ? manifest.fixedDeltaTime : (1f / 60f);
             SegmentManifest seg = manifest.segments[segmentIndex];
             int frameCount = Math.Max(0, seg.playableFrameCount);
+            long segDurationMs = Math.Max(0L, seg.segmentDurationMs);
+            double segDurationSec = segDurationMs / 1000.0;
+
+            string[] slotInvalidReasons;
+            if (seg.isValid && (manifest.segments.Count > 1 || manifest.isValid))
+            {
+                slotInvalidReasons = EmptyStrings;
+            }
+            else
+            {
+                string[] segReasons = NormalizeDistinctReasons(seg.invalidReasons);
+                if (segReasons.Length > 0)
+                    slotInvalidReasons = segReasons;
+                else if (!manifest.isValid)
+                    slotInvalidReasons = NormalizeDistinctReasons(manifest.invalidReasons);
+                else
+                    slotInvalidReasons = EmptyStrings;
+            }
 
             _playbackSegments.Add(new PlaybackSegmentSlot
             {
                 OriginalSegmentIndex = segmentIndex,
                 Manifest = seg,
                 FrameCount = frameCount,
+                PlayableFrameCount = frameCount,
                 GlobalStartFrame = 0,
-                StartCumulativeMs = 0L
+                StartCumulativeMs = 0L,
+                EndCumulativeMs = segDurationMs,
+                StartCumulativeTicks = 0L,
+                StartCumulativePauseSec = 0d,
+                SegmentDurationSec = segDurationSec,
+                StartCumulativeSec = 0d,
+                EndCumulativeSec = segDurationSec,
+                AccumulatedInvalidReasons = slotInvalidReasons
             });
 
             _activeEntry = entry;
             _activeManifest = manifest;
             _isMultiLevel = false;
-            _fixedDeltaTime = manifest.fixedDeltaTime > 0f ? manifest.fixedDeltaTime : (1f / 60f);
+            _displayEnabledTags = (manifest.enabledTags != null && manifest.enabledTags.Length > 0)
+                ? SegmentManifest.CloneStrings(manifest.enabledTags)
+                : EmptyStrings;
+            _reachedPlaybackEnd = false;
             TotalGlobalFrames = frameCount;
-            TotalDurationMs = seg.segmentDurationMs;
+            TotalDurationMs = segDurationMs;
             _playbackSpeed = 1f;
             _isPaused = false;
             _hudVisible = true;
@@ -459,6 +600,8 @@ namespace TwilightReplay
             _lastLoadError = null;
             _exitConfirmOpen = false;
             _isPaused = false;
+            _displayEnabledTags = EmptyStrings;
+            _reachedPlaybackEnd = false;
             IsPlaying = false;
 
             try
@@ -668,6 +811,7 @@ namespace TwilightReplay
                 _localFrameFrac = 0f;
                 _lastPlayedFrameInt = targetLocal;
                 _lastLoadError = null;
+                _reachedPlaybackEnd = false;
                 _forceApplyStateNextTick = true;
                 ForceRenderAllScopesImmediate();
 
@@ -798,6 +942,7 @@ namespace TwilightReplay
                     {
                         _localFrameCursor = Math.Max(0, frameCount - 1);
                         _isPaused = true;
+                        _reachedPlaybackEnd = true;
                     }
                 }
             }
@@ -980,6 +1125,7 @@ namespace TwilightReplay
             _activePayload = payload;
             _playbackPosIndex = playbackPosIndex;
             _pendingStartLocalFrame = localFrame;
+            _reachedPlaybackEnd = false;
             _loadingSegment = true;
             _playerScopeMatchedThisTick = false;
             int streamCount = BuildSegmentNetFrames(payload);
@@ -1266,6 +1412,147 @@ namespace TwilightReplay
                     return slotCount;
             }
             return payloadCount;
+        }
+
+        private static bool HasNonEmptyString(string[] values)
+        {
+            if (values == null || values.Length == 0)
+                return false;
+            for (int i = 0; i < values.Length; i++)
+            {
+                if (!string.IsNullOrEmpty(values[i]) && values[i].Trim().Length > 0)
+                    return true;
+            }
+            return false;
+        }
+
+        private static int AppendDistinctReasons(List<string> target, HashSet<string> seen, string[] reasons)
+        {
+            if (reasons == null || reasons.Length == 0)
+                return 0;
+            int added = 0;
+            for (int i = 0; i < reasons.Length; i++)
+            {
+                string r = reasons[i];
+                if (string.IsNullOrEmpty(r))
+                    continue;
+                string trimmed = r.Trim();
+                if (trimmed.Length == 0)
+                    continue;
+                if (seen.Add(trimmed))
+                {
+                    target.Add(trimmed);
+                    added++;
+                }
+            }
+            return added;
+        }
+
+        private static string[] NormalizeDistinctReasons(string[] reasons)
+        {
+            if (reasons == null || reasons.Length == 0)
+                return EmptyStrings;
+            var list = new List<string>(reasons.Length);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            AppendDistinctReasons(list, seen, reasons);
+            return list.Count > 0 ? list.ToArray() : EmptyStrings;
+        }
+
+        private bool ComputeCurrentTiming(
+            out double gameTimeSec,
+            out double segmentSec,
+            out double? lastSegmentSec,
+            out double? totalAtLastSegmentSec,
+            out GameState displayState,
+            out PlaybackSegmentSlot activeSlot)
+        {
+            gameTimeSec = 0d;
+            segmentSec = 0d;
+            lastSegmentSec = null;
+            totalAtLastSegmentSec = null;
+            displayState = GameState.PlayingLevel;
+            activeSlot = null;
+
+            if (!IsPlaying || _playbackSegments.Count == 0 || _playbackPosIndex < 0 || _playbackPosIndex >= _playbackSegments.Count)
+                return false;
+
+            PlaybackSegmentSlot slot = _playbackSegments[_playbackPosIndex];
+            PlaybackSegmentSlot prevSlot = _playbackPosIndex > 0 ? _playbackSegments[_playbackPosIndex - 1] : null;
+            double exactStartSec = slot.StartCumulativeTicks * (double)_fixedDeltaTime + slot.StartCumulativePauseSec;
+            activeSlot = slot;
+
+            if (_loadingSegment)
+            {
+                displayState = GameState.LoadingLevel;
+                lastSegmentSec = prevSlot != null ? (double?)prevSlot.SegmentDurationSec : null;
+                totalAtLastSegmentSec = prevSlot != null ? (double?)prevSlot.EndCumulativeSec : null;
+
+                if (_pendingStartLocalFrame <= 0)
+                {
+                    gameTimeSec = slot.StartCumulativeSec;
+                    segmentSec = prevSlot != null ? prevSlot.SegmentDurationSec : 0d;
+                }
+                else if (slot.FrameCount > slot.PlayableFrameCount && _pendingStartLocalFrame >= slot.PlayableFrameCount)
+                {
+                    segmentSec = slot.SegmentDurationSec;
+                    gameTimeSec = slot.EndCumulativeSec;
+                    lastSegmentSec = slot.SegmentDurationSec;
+                    totalAtLastSegmentSec = slot.EndCumulativeSec;
+                }
+                else
+                {
+                    segmentSec = Math.Min(_pendingStartLocalFrame * (double)_fixedDeltaTime, slot.SegmentDurationSec);
+                    gameTimeSec = Math.Min(exactStartSec + segmentSec, slot.EndCumulativeSec);
+                }
+            }
+            else
+            {
+                bool isInTransition = slot.FrameCount > slot.PlayableFrameCount && _localFrameInt >= slot.PlayableFrameCount;
+                bool isFinalCompleted = _reachedPlaybackEnd && (_playbackPosIndex == _playbackSegments.Count - 1);
+
+                if (isInTransition || isFinalCompleted)
+                {
+                    segmentSec = slot.SegmentDurationSec;
+                    gameTimeSec = slot.EndCumulativeSec;
+                    lastSegmentSec = slot.SegmentDurationSec;
+                    totalAtLastSegmentSec = slot.EndCumulativeSec;
+                    displayState = (_isPaused || _exitConfirmOpen) ? GameState.Paused : GameState.LoadingLevel;
+                }
+                else
+                {
+                    int clampedFrame = _localFrameInt < 0 ? 0 : _localFrameInt;
+                    segmentSec = Math.Min(clampedFrame * (double)_fixedDeltaTime, slot.SegmentDurationSec);
+                    gameTimeSec = Math.Min(exactStartSec + segmentSec, slot.EndCumulativeSec);
+                    lastSegmentSec = prevSlot != null ? (double?)prevSlot.SegmentDurationSec : null;
+                    totalAtLastSegmentSec = prevSlot != null ? (double?)prevSlot.EndCumulativeSec : null;
+                    displayState = (_isPaused || _exitConfirmOpen) ? GameState.Paused : GameState.PlayingLevel;
+                }
+            }
+
+            return true;
+        }
+
+        private HudDisplaySnapshot GetHudDisplaySnapshot()
+        {
+            double gameTimeSec, segmentSec;
+            double? lastSegmentSec, totalAtLastSegmentSec;
+            GameState displayState;
+            PlaybackSegmentSlot activeSlot;
+            if (!ComputeCurrentTiming(out gameTimeSec, out segmentSec, out lastSegmentSec, out totalAtLastSegmentSec, out displayState, out activeSlot))
+                return null;
+
+            _hudSnapshot.GameTimeSeconds = gameTimeSec;
+            _hudSnapshot.RealTimeSeconds = null;
+            _hudSnapshot.RealTimeAtLastSegmentSeconds = null;
+            _hudSnapshot.SegmentSeconds = segmentSec;
+            _hudSnapshot.TotalAtLastSegmentSeconds = totalAtLastSegmentSec;
+            _hudSnapshot.LastSegmentSeconds = lastSegmentSec;
+            _hudSnapshot.LastRunSeconds = null;
+            _hudSnapshot.CurrentState = displayState;
+            _hudSnapshot.WakeUpSeconds = null;
+            _hudSnapshot.EnabledTags = _displayEnabledTags;
+            _hudSnapshot.InvalidReasons = activeSlot.AccumulatedInvalidReasons;
+            return _hudSnapshot;
         }
 
         private static string ResolveSegmentLabel(SegmentManifest seg, int index)

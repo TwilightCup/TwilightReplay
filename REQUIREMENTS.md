@@ -63,6 +63,11 @@ Because timing, validity, tag classification, and personal best (PB) tracking be
 - **R2.4 HSRTimer Dev Console & Docs**
   - Add `hsr pb list`, `hsr pb get <il|ml> ...`, and `hsr pb clear ...` console commands to `HSRTimer`.
   - Document the new PB and lifecycle extension APIs in `HSRTimer`'s `docs/EXTENDING.md` and `docs/zh/EXTENDING.md`.
+- **R2.5 HUD Display Override Registry (`HudDisplayOverride`)**
+  - Exposes `HSRTimer.HudDisplayOverride` (`Register` / `Unregister` / `TryGetSnapshot` / `IsActive` / `ActiveSourceId`) and `HSRTimer.HudDisplaySnapshot` so external plugins can drive `HSRTimer`'s HUD display without mutating live `TimerCore.State`.
+  - Providers are queried in registration order and the first non-null snapshot drives `TimerHud` for that frame (throwing providers are logged once until they recover).
+  - While `TimerCore.IsSuppressed` is true, live `LeaderboardHud` and `MarkerOverlay` rendering are suppressed so live splits, PB ghosts, and leaderboard times do not bleed into the overridden view.
+  - While a `HudDisplayOverride` snapshot is active, `TimerHud` renders from the snapshot and skips live-only extras (`DrawTagExtras`, soft flags, `RetryTargetInvalidHint`, and marker edit-mode overlays).
 
 ---
 
@@ -173,6 +178,11 @@ Because timing, validity, tag classification, and personal best (PB) tracking be
   - If present, installs Harmony prefixes active ONLY while `TwilightReplay` is playing a replay:
     - `InputState.IsHeld(KeyCode key)`: resolves `key` against the viewer's `Options.keyboardBindings` (Forward/Back/Left/Right/Jump/LeftHand/RightHand/Unconscious) and returns the corresponding bit from the current replay frame's recorded input snapshot.
     - `MouseCursorOverlay.ReadMouseDelta(SettingsModel)`: returns the recorded frame's mouse delta scaled by playback speed (or `Vector2.zero` while paused), so both key grids, Raining Keys, and the mouse cursor trail play back faithfully.
+- **R6.8 `HSRTimer` HUD Time Synchronization**
+  - Registers a zero-allocation `HudDisplayOverride` provider (`ReplayPlaybackManager.SuppressionSourceId`) alongside `TimerCore.RegisterSuppression`, populating a reusable `HudDisplaySnapshot` from the single authoritative `ComputeCurrentTiming` helper shared with `PlaybackHud` (`CurrentElapsedMs` and `CurrentSegmentElapsedMs`).
+  - Synchronizes Game Time, Segment Time, Last Segment, Total at Last Segment, Current State (`LoadingLevel`, `PlayingLevel`, `Paused`), recorded `EnabledTags` (empty array hides the tags line and renders no-tags in `{category}`), and accumulated recorded `InvalidReasons` (accumulated case-insensitively across segments `0..i` with fallback to `manifest.invalidReasons`), ensuring `HSRTimer` custom-text templates stay consistent with the replay without mutating `TimerCore.State` or `Time.timeScale`.
+  - Real-time, WakeUp, and Last Run fields are left `null`; during inter-level transition frames and upon reaching the final completed frame, Game Time and Segment Time freeze at the exact recorded segment/cumulative endpoint duration (honoring `segmentDurationTicks` and pause deltas for `ForceFrameTiming`-compatible playback).
+  - Cleanly unregisters the override and resets display tags/completion flags on exit (`Stop` / `OnDestroy`), immediately restoring `HSRTimer`'s live HUD state.
 
 ---
 
@@ -301,6 +311,7 @@ Writes are ALWAYS atomic (write to `<path>.tmp`, flush, then move/replace `<path
   4. Continue existing `SubsegmentManager.OnLevelEnd` and `MarkersManager.OnLevelEnd`.
   5. Complete `State.EndSegment` and `LastRunTicks` recording.
 - `TimerCore.IsSuppressed`: evaluated from all registered external suppression predicates. When true, `TimerCore` skips `FixedUpdate` timing/transitions/rules, skips `Update` pause supplement & gameplay keybinds (while still allowing the settings panel toggle `MenuKey`!), and `TimingBoundaryPatches` become no-ops.
+- `HudDisplayOverride`: external display snapshot registry driving `TimerHud` (including custom-text templates) while skipping live-only extras (`DrawTagExtras`, soft flags, `RetryTargetInvalidHint`, and marker edit-mode overlays) without mutating `TimerCore.State`; live `LeaderboardHud` and `MarkerOverlay` rendering are suppressed while `TimerCore.IsSuppressed` is true.
 
 ---
 

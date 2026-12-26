@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using HSRTimer;
 
 namespace TwilightReplay
 {
@@ -133,6 +134,8 @@ namespace TwilightReplay
                           " seg=" + pm.CurrentSegmentIndex +
                           " frame=" + pm.GlobalFrameInt + "/" + pm.TotalGlobalFrames +
                           " time=" + TwrFormat.FormatDurationMs(pm.CurrentElapsedMs) + "/" + TwrFormat.FormatDurationMs(pm.TotalDurationMs) +
+                          " segTime=" + TwrFormat.FormatDurationMs(pm.CurrentSegmentElapsedMs) +
+                          " hsrHudSync=" + (string.Equals(HudDisplayOverride.ActiveSourceId, ReplayPlaybackManager.SuppressionSourceId, StringComparison.Ordinal) ? "on" : "off") +
                           " paused=" + pm.IsPaused +
                           " speed=" + pm.PlaybackSpeed.ToString("0.##", CultureInfo.InvariantCulture) + "x" +
                           " cam=" + pm.CameraMode +
