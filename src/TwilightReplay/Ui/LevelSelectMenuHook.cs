@@ -460,7 +460,6 @@ namespace TwilightReplay
             string timeStr = TwrFormat.FormatDurationMs(item.DisplayDurationMs);
             string runner = !string.IsNullOrEmpty(item.PlayerName) ? item.PlayerName : "Player";
             string tag = !string.IsNullOrEmpty(item.CategoryKey) ? item.CategoryKey : "Any";
-            string statusStr = item.IsValid ? "Valid" : "INVALID";
 
             Color bg = item.IsValid
                 ? new Color(1f, 1f, 1f, 0.22f)
@@ -508,15 +507,8 @@ namespace TwilightReplay
             timeText.gameObject.AddComponent<LayoutElement>().preferredWidth = 104f;
 
             TextMeshProUGUI tagText = UiUtil.CreateLabel("Tag", btn.transform, tag, 16f,
-                new Color(0.12f, 0.12f, 0.12f, 0.92f), TextAlignmentOptions.Center, true);
+                new Color(0.12f, 0.12f, 0.12f, 0.92f), TextAlignmentOptions.Right, true);
             tagText.gameObject.AddComponent<LayoutElement>().preferredWidth = 88f;
-
-            Color statusColor = !item.IsValid
-                ? new Color(0.65f, 0.05f, 0.08f, 1f)
-                : new Color(0.14f, 0.24f, 0.16f, 0.95f);
-            TextMeshProUGUI statusText = UiUtil.CreateLabel("Status", btn.transform, statusStr, 16f,
-                statusColor, TextAlignmentOptions.Center, true);
-            statusText.gameObject.AddComponent<LayoutElement>().preferredWidth = 76f;
 
             ReplayProjectedItem captured = item;
             btn.onClick.AddListener(() =>

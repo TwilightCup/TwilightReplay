@@ -71,7 +71,6 @@ namespace TwilightReplay
             public TextMeshProUGUI Time;
             public TextMeshProUGUI Tag;
             public TextMeshProUGUI Date;
-            public TextMeshProUGUI Status;
         }
 
         private readonly List<SidebarButtonVisual> _sidebarButtons = new List<SidebarButtonVisual>();
@@ -301,14 +300,11 @@ namespace TwilightReplay
             TextMeshProUGUI colTime = UiUtil.CreateLabel("ColTime", hdr.transform, "Time", 15f, hdrColor, TextAlignmentOptions.Right, true);
             colTime.gameObject.AddComponent<LayoutElement>().preferredWidth = 115f;
 
-            TextMeshProUGUI colTag = UiUtil.CreateLabel("ColTag", hdr.transform, "Category", 15f, hdrColor, TextAlignmentOptions.Center, true);
+            TextMeshProUGUI colTag = UiUtil.CreateLabel("ColTag", hdr.transform, "Category", 15f, hdrColor, TextAlignmentOptions.Right, true);
             colTag.gameObject.AddComponent<LayoutElement>().preferredWidth = 120f;
 
-            TextMeshProUGUI colDate = UiUtil.CreateLabel("ColDate", hdr.transform, "Date", 15f, hdrColor, TextAlignmentOptions.Center, true);
+            TextMeshProUGUI colDate = UiUtil.CreateLabel("ColDate", hdr.transform, "Date", 15f, hdrColor, TextAlignmentOptions.Right, true);
             colDate.gameObject.AddComponent<LayoutElement>().preferredWidth = 155f;
-
-            TextMeshProUGUI colStatus = UiUtil.CreateLabel("ColStatus", hdr.transform, "Status", 15f, hdrColor, TextAlignmentOptions.Center, true);
-            colStatus.gameObject.AddComponent<LayoutElement>().preferredWidth = 115f;
         }
 
         private void BuildDetailAndActions(Transform parent)
@@ -590,18 +586,13 @@ namespace TwilightReplay
 
             string tagStr = !string.IsNullOrEmpty(item.CategoryKey) ? item.CategoryKey : "Any";
             TextMeshProUGUI tagLbl = UiUtil.CreateLabel("Tag", btn.transform, tagStr, 16f,
-                Color.white, TextAlignmentOptions.Center, true);
+                Color.white, TextAlignmentOptions.Right, true);
             tagLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 120f;
 
             string dateStr = UiUtil.FormatDateShort(item.CreatedUtc);
             TextMeshProUGUI dateLbl = UiUtil.CreateLabel("Date", btn.transform, dateStr, 15f,
-                Color.white, TextAlignmentOptions.Center, true);
+                Color.white, TextAlignmentOptions.Right, true);
             dateLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 155f;
-
-            string statusStr = item.IsValid ? "Valid" : "INVALID";
-            TextMeshProUGUI statusLbl = UiUtil.CreateLabel("Status", btn.transform, statusStr, 16f,
-                Color.white, TextAlignmentOptions.Center, true);
-            statusLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 115f;
 
             var visual = new RowVisual
             {
@@ -609,8 +600,7 @@ namespace TwilightReplay
                 Runner = runnerLbl,
                 Time = timeLbl,
                 Tag = tagLbl,
-                Date = dateLbl,
-                Status = statusLbl
+                Date = dateLbl
             };
             ApplyRowColors(visual, item, selected, true);
 
@@ -675,10 +665,6 @@ namespace TwilightReplay
                 row.Time.CrossFadeColor(new Color(1f, 0.90f, 0.55f, 1f), dur, true, true);
                 row.Tag.CrossFadeColor(new Color(0.88f, 0.90f, 0.94f, 1f), dur, true, true);
                 row.Date.CrossFadeColor(new Color(0.78f, 0.82f, 0.88f, 1f), dur, true, true);
-                if (!item.IsValid)
-                    row.Status.CrossFadeColor(new Color(1f, 0.45f, 0.45f, 1f), dur, true, true);
-                else
-                    row.Status.CrossFadeColor(new Color(0.80f, 0.92f, 0.84f, 1f), dur, true, true);
             }
             else
             {
@@ -686,10 +672,6 @@ namespace TwilightReplay
                 row.Time.CrossFadeColor(new Color(0.10f, 0.10f, 0.10f, 1f), dur, true, true);
                 row.Tag.CrossFadeColor(new Color(0.12f, 0.12f, 0.12f, 0.92f), dur, true, true);
                 row.Date.CrossFadeColor(new Color(0.15f, 0.15f, 0.15f, 0.88f), dur, true, true);
-                if (!item.IsValid)
-                    row.Status.CrossFadeColor(new Color(0.65f, 0.05f, 0.08f, 1f), dur, true, true);
-                else
-                    row.Status.CrossFadeColor(new Color(0.14f, 0.24f, 0.16f, 0.95f), dur, true, true);
             }
         }
 

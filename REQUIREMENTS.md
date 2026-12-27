@@ -192,7 +192,7 @@ Because timing, validity, tag classification, and personal best (PB) tracking be
   - In `LevelSelectMenu2`, when not in multiplayer/lobby mode (`!isMultiplayer && !NetGame.isNetStarted && displayMode != BuiltInLobbies && displayMode != WorkshopLobbies`):
     - Overlays a semi-transparent, scrollable uGUI **Single-Level Replays Panel** directly over the large level preview area (`levelImage` for Campaign / EditorPicks / SubscribedWorkshop; `LevelDescriptionPanel` for LocalWorkshop), anchored cleanly (e.g., right/bottom portion of the preview card with a collapse/expand toggle if desired so the thumbnail stays readable).
     - Automatically refreshes whenever `boundLevel` changes (`BindLevel` / `SelectItem` / `Rebind`).
-    - Displays local single-level replays mapped to that level, showing player name, segment time, Tag category, Valid/Invalid status; clicking an item launches single-level playback immediately.
+    - Displays local single-level replays mapped to that level, showing player name, segment time, and Tag category (invalid runs highlighted); clicking an item launches single-level playback immediately.
     - Hidden automatically in multiplayer / lobby selection modes.
 - **R7.2 `LevelSelectMenu2` Top-Bar "Replays" Button**
   - Clones an existing native button into `LevelSelectMenu2.topPanel` (stripping `I2.Loc.Localize` components, guarding against duplicate injection across scene loads, following `TwilightCore` best practices).
@@ -206,7 +206,7 @@ Because timing, validity, tag classification, and personal best (PB) tracking be
       - Single-Level section: list of levels that have local replays (using localized/display level names).
     - **Center/Right Column — Replay List & Details**:
       - Filter bar: Tag category dropdown/cycle (`All` + all present `categoryKey`s) and Sort toggle (`Fastest Time` / `Newest Date`).
-      - Scrollable replay list showing: Player Name, formatted Time (endpoint cumulative time for prefix-included ML items; level segment time for IL items), Tag Category, Date, Valid / Invalid status.
+      - Scrollable replay list showing: Player Name, formatted Time (endpoint cumulative time for prefix-included ML items; level segment time for IL items), Tag Category, and Date (invalid runs highlighted in the list and detailed in the action bar).
       - Detail/Action bar for the selected replay:
         - **Play** (single-level or multi-level depending on active view)
         - **Export Single Level** (visible when viewing an IL entry projected from a multi-level `.twr`)
