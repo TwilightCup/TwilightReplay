@@ -28,4 +28,4 @@ Set `GAME_MANAGED`, `BEPINEX_CORE`, and `HSRTIMER_DLL` in a gitignored `Director
 dotnet build src/TwilightReplay/TwilightReplay.csproj
 ```
 
-See [REQUIREMENTS.md](REQUIREMENTS.md) for the complete specification.
+See [docs/README.md](docs/README.md) for the complete specification.

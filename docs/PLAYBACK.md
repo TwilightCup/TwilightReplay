@@ -1,0 +1,138 @@
+# Full-Scene Playback Engine
+
+Part of the [TwilightReplay Specification](README.md). Covers **R6**.
+
+---
+
+## R6. Full-Scene Playback Engine, Controls, Cameras, and Overlay Sync
+
+- **R6.1 Level Launch and Multi-Level Chaining**
+  - Launches Built-In (`LaunchSinglePlayer`), Editor Pick
+    (`LaunchSinglePlayer`), Subscribed Workshop
+    (`LaunchSinglePlayer(workshopId, Subscription)`), and Local Workshop
+    (`LaunchCustomLevel("lvl:...", LocalWorkshop)`).
+  - Always clears `Game.instance.currentLevelNumber = -1` before loading (and
+    clears `workshopLevel = null; workshopLevelIsCustom = false` for
+    non-workshop targets) so replaying the same level or switching Local
+    Workshop levels never silently skips scene load
+    ([Appendix C.3](ENGINE_INVARIANTS.md)).
+  - Arms playback on `Game.AfterLoad` before live simulation disturbs the
+    scene.
+  - In multi-level mode, playing past the end of segment `i`
+    (`playableFrameCount + transitionFrameCount`) automatically loads segment
+    `i + 1` and resumes seamlessly.
+  - Scrubbing or clicking a level marker that targets a different segment
+    reloads that target level and seeks immediately to the target frame.
+- **R6.2 Simulation Isolation and Smooth Interpolation**
+  - Keeps `ReplayRecorder.isPlaying == true` (while overriding
+    `ReplayRecorder.Update`, `PostSimulate`, and `Play`) so HFF's ~35 networked
+    gameplay scripts disable simulation cleanly.
+  - Sets `Physics.autoSimulation = false` for the duration of playback
+    (restoring `true` on exit) and suppresses `Level.LateUpdate`,
+    `FreeRoamCam.Update`, `HumanHead.PlayBubble`, `GameSave.*`,
+    `GameProgress.CustomLevelProgress`, `Game.EnterCheckpoint`,
+    `StatsAndAchievements.*`, `RatingMenu.LevelOver`, and `HSRTimer`
+    ([Appendix C.4](ENGINE_INVARIANTS.md)).
+  - Keeps `Time.timeScale == 1f`; advances a floating-point `frameCursor`
+    during `NetGamePre.LateUpdate` (`PreLateUpdate`) using
+    `Time.unscaledDeltaTime * playbackSpeed / fixedDeltaTime`.
+  - Applies interpolated `NetScope.RenderState(frames, frameInt, frameFrac)`
+    for every matched scope (`ScopeKind.Player` matched to `NetPlayer`;
+    `Scene`/`Dynamic` matched by `netId`), invokes `NetScope.PlaybackEvents`
+    when advancing forward across frames, and applies interpolated 17-segment
+    player ragdoll transforms (ensuring the 4 non-`NetBody` hands/feet match
+    accurately).
+- **R6.3 Transport Controls**
+  - **Play / Pause** toggle (button + hotkey, default `Space`).
+  - **Scrubbable timeline slider** spanning the entire playback session (global
+    frame axis across all segments in multi-level mode, or playable frames in
+    single-level mode), supporting click-to-seek and drag-to-scrub.
+  - **Per-level boundary markers** rendered on the timeline at the end of each
+    level segment in multi-level playback; clicking a marker jumps directly to
+    that boundary (or level start/end).
+  - **Playback speed presets**: `0.25x`, `0.5x`, `1x`, `2x`, `4x` (selectable
+    via HUD buttons or speed hotkeys, default `[` / `]`).
+  - **Single-frame stepping**: Previous Frame / Next Frame (buttons + hotkeys,
+    default `,` / `.`), automatically pausing playback so users can inspect
+    exact frames.
+- **R6.4 Three Camera Modes**
+  - Disables `CameraController3.enabled` during playback and drives
+    `cameraController.transform` and `cameraController.gameCam.fieldOfView`
+    directly in `LateUpdate` (after `NetScope.Apply`), updating
+    `cameraController.offset` so `RagdollTransparency` behaves properly:
+    1. **Original Runner Camera**: linearly/spherically interpolates the
+       recorded runner camera `position`, `rotation`, and `FOV`.
+    2. **Free Orbit Follow Camera**: orbits around the player's
+       `partHips`/`partHead` target; viewer drags with right-mouse (or
+       left-mouse off HUD) to rotate yaw/pitch and scrolls mouse wheel to
+       adjust distance.
+    3. **Full Freecam (Fly Camera)**: 6-DOF free camera controlled by `WASD`
+       (horizontal), `Q`/`Z` (up/down), `LeftShift` (boost), mouse look while
+       holding right-mouse or cursor-locked, scroll wheel adjusts fly speed,
+       and calls `Listener.instance.OverrideTransform(gameCam.transform)`
+       (restored when switching out of Freecam or exiting playback).
+  - Mode cycle via HUD button or hotkey (default `C`).
+- **R6.5 Playback Control Bar (IMGUI)**
+  - Anchored to the bottom of the screen during playback, displaying: runner
+    name, current level & category badge, scrubbable timeline with level-end
+    markers, current/total formatted time (`MM:SS.mmm` / frame number),
+    Play/Pause, Prev/Next Frame, speed buttons (`0.25x`–`4x`), camera mode
+    toggle, and Exit button.
+  - Visibility toggled by configurable hotkey (default `H`) for unobstructed
+    viewing/recording.
+  - Releases the mouse cursor whenever the HUD bar is visible and not actively
+    dragging orbit/freecam look (via `MenuSystem.BindCursor` patch /
+    `EnterMenuInputMode`).
+- **R6.6 ESC Exit Confirmation**
+  - Intercepts `Game.ShowPause` during playback so pressing `ESC` (or
+    controller Menu) directly opens a **Confirm Exit Replay** dialog (pausing
+    playback while open and unlocking the cursor).
+  - **Confirm**: cleanly restores all modified engine state
+    (`cameraController.enabled = true`, `Listener` override cleared,
+    `ReplayRecorder` state `None`, `HSRTimer` unsuppressed,
+    `TwilightInputOverlay` override cleared,
+    `MenuSystem.keyboardState = KeyboardState.None`, `Time.timeScale = 1f`),
+    exits back to the menu (`App.instance.PauseLeave(false)`), resets the
+    persistent local player character via `NetGame.instance.StopLocalGame()` /
+    `NetGame.instance.StartLocalGame()` (matching vanilla customization exit so
+    the ragdoll never receives a snap impulse or abnormal posture), and finally
+    restores `Physics.autoSimulation = true`.
+  - **Cancel** (or pressing `ESC` again): dismisses the dialog and resumes
+    playback.
+- **R6.7 `TwilightInputOverlay` Synchronization (Optional Soft Hook)**
+  - On startup, checks if assembly/type `TwilightInputOverlay.InputState` and
+    `TwilightInputOverlay.MouseCursorOverlay` are loaded.
+  - If present, installs Harmony prefixes active ONLY while `TwilightReplay` is
+    playing a replay:
+    - `InputState.IsHeld(KeyCode key)`: resolves `key` against the viewer's
+      `Options.keyboardBindings`
+      (Forward/Back/Left/Right/Jump/LeftHand/RightHand/Unconscious) and returns
+      the corresponding bit from the current replay frame's recorded input
+      snapshot.
+    - `MouseCursorOverlay.ReadMouseDelta(SettingsModel)`: returns the recorded
+      frame's mouse delta scaled by playback speed (or `Vector2.zero` while
+      paused), so both key grids, Raining Keys, and the mouse cursor trail play
+      back faithfully.
+- **R6.8 `HSRTimer` HUD Time Synchronization**
+  - Registers a zero-allocation `HudDisplayOverride` provider
+    (`ReplayPlaybackManager.SuppressionSourceId`, see
+    [R2.5](HSRTIMER_INTEGRATION.md)) alongside `TimerCore.RegisterSuppression`,
+    populating a reusable `HudDisplaySnapshot` from the single authoritative
+    `ComputeCurrentTiming` helper shared with `PlaybackHud` (`CurrentElapsedMs`
+    and `CurrentSegmentElapsedMs`).
+  - Synchronizes Game Time, Segment Time, Last Segment, Total at Last Segment,
+    Current State (`LoadingLevel`, `PlayingLevel`, `Paused`), recorded
+    `EnabledTags` (empty array hides the tags line and renders no-tags in
+    `{category}`), and accumulated recorded `InvalidReasons` (accumulated
+    case-insensitively across segments `0..i` with fallback to
+    `manifest.invalidReasons`), ensuring `HSRTimer` custom-text templates stay
+    consistent with the replay without mutating `TimerCore.State` or
+    `Time.timeScale`.
+  - Real-time, WakeUp, and Last Run fields are left `null`; during inter-level
+    transition frames and upon reaching the final completed frame, Game Time
+    and Segment Time freeze at the exact recorded segment/cumulative endpoint
+    duration (honoring `segmentDurationTicks` and pause deltas for
+    `ForceFrameTiming`-compatible playback).
+  - Cleanly unregisters the override and resets display tags/completion flags
+    on exit (`Stop` / `OnDestroy`), immediately restoring `HSRTimer`'s live HUD
+    state.
