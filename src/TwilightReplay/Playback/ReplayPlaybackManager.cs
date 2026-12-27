@@ -1547,7 +1547,11 @@ namespace TwilightReplay
                 }
                 else
                 {
-                    segmentSec = Math.Min(_pendingStartLocalFrame * (double)_fixedDeltaTime, slot.SegmentDurationSec);
+                    // Frame index f is captured at PostSimulate after physics tick f + 1.
+                    int elapsedTicks = slot.PlayableFrameCount > 0
+                        ? Math.Min(_pendingStartLocalFrame + 1, slot.PlayableFrameCount)
+                        : 0;
+                    segmentSec = Math.Min(elapsedTicks * (double)_fixedDeltaTime, slot.SegmentDurationSec);
                     gameTimeSec = Math.Min(exactStartSec + segmentSec, slot.EndCumulativeSec);
                 }
             }
@@ -1566,8 +1570,13 @@ namespace TwilightReplay
                 }
                 else
                 {
+                    // Frame index f (0 .. PlayableFrameCount - 1) represents the post-simulation
+                    // state after physics tick f + 1, matching HSRTimer's 1-based PlayableTicks.
                     int clampedFrame = _localFrameInt < 0 ? 0 : _localFrameInt;
-                    segmentSec = Math.Min(clampedFrame * (double)_fixedDeltaTime, slot.SegmentDurationSec);
+                    int elapsedTicks = slot.PlayableFrameCount > 0
+                        ? Math.Min(clampedFrame + 1, slot.PlayableFrameCount)
+                        : 0;
+                    segmentSec = Math.Min(elapsedTicks * (double)_fixedDeltaTime, slot.SegmentDurationSec);
                     gameTimeSec = Math.Min(exactStartSec + segmentSec, slot.EndCumulativeSec);
                     lastSegmentSec = prevSlot != null ? (double?)prevSlot.SegmentDurationSec : null;
                     totalAtLastSegmentSec = prevSlot != null ? (double?)prevSlot.EndCumulativeSec : null;

@@ -17,4 +17,5 @@ This file contains user-facing release notes for TwilightReplay. Only changes th
   - Optimized `.twr` replay payload compression with columnar predictive encoding, live deduplication of unchanged scene states, and removal of redundant player network state data for significantly smaller replay file sizes and lower memory usage.
   - Fixed `TwilightInputOverlay` not showing held mouse buttons during replay playback while the character is spawning, unconscious, or playing dead.
   - Added `HSRTimer` Wake Up Time synchronization during replay playback (respecting the viewer's `OnlyRecordFirstWakeUpTime` setting).
+  - Fixed 1-frame timing and Wake Up Time synchronization offsets during replay recording and playback so per-frame segment time, level-end time, and wake-up time match live `HSRTimer` display.
 - **Contributors:** _To be filled from PRs merged into dev._

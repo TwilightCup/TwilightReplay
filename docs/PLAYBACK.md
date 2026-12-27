@@ -124,7 +124,10 @@ Part of the [TwilightReplay Specification](README.md). Covers **R6**.
     and `CurrentSegmentElapsedMs`).
   - Synchronizes Game Time, Segment Time, Last Segment, Total at Last Segment,
     Current State (`LoadingLevel`, `PlayingLevel`, `Paused`), Wake Up Time
-    (evaluated from per-segment recorded `wakeUps[]` respecting the viewer's
+    (recorded authoritatively from `HSRTimer`'s `RunState.WakeUpTicks` whenever
+    `HSRTimer` tracks the active measurement, with respawn fallback when the
+    recorder had `OnlyRecordFirstWakeUpTime` enabled; evaluated from
+    per-segment recorded `wakeUps[]` respecting the viewer's
     `OnlyRecordFirstWakeUpTime` setting, clearing to `null` before wake-up,
     during respawns, and during loading/transition frames), recorded
     `EnabledTags` (empty array hides the tags line and renders no-tags in
@@ -133,6 +136,11 @@ Part of the [TwilightReplay Specification](README.md). Covers **R6**.
     `manifest.invalidReasons`), ensuring `HSRTimer` custom-text templates stay
     consistent with the replay without mutating `TimerCore.State` or
     `Time.timeScale`.
+  - Playable frame `f` (`0 .. playableFrameCount - 1`), captured at
+    `PostSimulate` after physics step `f + 1`, displays `f + 1` elapsed ticks
+    (clamped to `segmentDurationMs`) so every frame—including the wake-up frame
+    and the final pass frame when scrubbing or single-frame stepping—matches
+    live `HSRTimer` frame-for-frame.
   - Real-time and Last Run fields are left `null`; during inter-level
     transition frames and upon reaching the final completed frame, Game Time
     and Segment Time freeze at the exact recorded segment/cumulative endpoint

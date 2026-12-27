@@ -43,8 +43,11 @@ namespace TwilightReplay
             public readonly List<WakeUpRecord> WakeUps = new List<WakeUpRecord>();
             public ulong ActiveWakeStartTicks;
             public double ActiveWakeStartPause;
+            public bool ActiveWakeTrackedByTimer;
             public ulong LastTimerWakeStartTicks;
+            public double LastTimerWakeStartPause;
             public bool LastTimerWakeStartInit;
+            public bool LastTimerHadWakeUp;
             public HumanState PrevHumanState;
             public bool PrevHumanStateInit;
             public bool IsMansionRunStart;
@@ -240,8 +243,8 @@ namespace TwilightReplay
                 IsMansionRunStart = info.IsMansionRunStart
             };
             RunState rs = TimerCore.State;
-            ulong segStartTicks = rs != null ? rs.SegmentStartTicks : 0UL;
-            double segStartPause = rs != null ? rs.SegmentStartPause : 0d;
+            ulong segStartTicks = rs != null ? rs.WakeUpMeasureStartTicks : 0UL;
+            double segStartPause = rs != null ? rs.WakeUpMeasureStartPause : 0d;
             _activeSegment.WakeUps.Add(new WakeUpRecord
             {
                 startFrame = 0,
@@ -249,10 +252,13 @@ namespace TwilightReplay
             });
             _activeSegment.ActiveWakeStartTicks = segStartTicks;
             _activeSegment.ActiveWakeStartPause = segStartPause;
+            _activeSegment.ActiveWakeTrackedByTimer = (rs != null);
             if (rs != null)
             {
                 _activeSegment.LastTimerWakeStartTicks = rs.WakeUpMeasureStartTicks;
+                _activeSegment.LastTimerWakeStartPause = rs.WakeUpMeasureStartPause;
                 _activeSegment.LastTimerWakeStartInit = true;
+                _activeSegment.LastTimerHadWakeUp = rs.WakeUpTicks.HasValue;
             }
             _pendingTarget = null;
             _pendingFrameIndex = -1;
@@ -367,6 +373,9 @@ namespace TwilightReplay
         /// <summary>
         /// Tracks per-spawn wake-up intervals within the active playable segment so
         /// playback can faithfully drive HSRTimer's Wake Up Time HUD row (R6.8).
+        /// Follows <see cref="RunState.WakeUpTicks"/> as the authoritative source
+        /// whenever HSRTimer is tracking the active measurement so recorded
+        /// <c>wakeFrame</c> and <c>wakeTicks</c> match live HUD display 1:1.
         /// </summary>
         private static void UpdateWakeUpTracking(ActiveSegmentBuffer seg, Human human, int frameIndex)
         {
@@ -374,19 +383,29 @@ namespace TwilightReplay
                 return;
 
             RunState rs = TimerCore.State;
+            bool onlyFirst = HSRTimer.ConfigService.Instance != null
+                && HSRTimer.ConfigService.Instance.Settings != null
+                && HSRTimer.ConfigService.Instance.Settings.OnlyRecordFirstWakeUpTime;
+
             bool timerRestarted = false;
             if (rs != null)
             {
+                bool hasWakeNow = rs.WakeUpTicks.HasValue;
                 if (!seg.LastTimerWakeStartInit)
                 {
                     seg.LastTimerWakeStartTicks = rs.WakeUpMeasureStartTicks;
+                    seg.LastTimerWakeStartPause = rs.WakeUpMeasureStartPause;
                     seg.LastTimerWakeStartInit = true;
                 }
-                else if (rs.WakeUpMeasureStartTicks != seg.LastTimerWakeStartTicks)
+                else if (rs.WakeUpMeasureStartTicks != seg.LastTimerWakeStartTicks ||
+                         rs.WakeUpMeasureStartPause != seg.LastTimerWakeStartPause ||
+                         (seg.LastTimerHadWakeUp && !hasWakeNow))
                 {
                     seg.LastTimerWakeStartTicks = rs.WakeUpMeasureStartTicks;
+                    seg.LastTimerWakeStartPause = rs.WakeUpMeasureStartPause;
                     timerRestarted = true;
                 }
+                seg.LastTimerHadWakeUp = hasWakeNow;
             }
 
             bool respawnEdge = false;
@@ -405,27 +424,8 @@ namespace TwilightReplay
                 }
             }
 
-            if (timerRestarted || respawnEdge)
+            if (timerRestarted && rs != null)
             {
-                ulong startTicks;
-                double startPause;
-                if (timerRestarted && rs != null)
-                {
-                    startTicks = rs.WakeUpMeasureStartTicks;
-                    startPause = rs.WakeUpMeasureStartPause;
-                }
-                else if (rs != null)
-                {
-                    // TimerCore.Accumulate has already incremented PlayableTicks on this tick.
-                    startTicks = rs.PlayableTicks > 0UL ? rs.PlayableTicks - 1UL : 0UL;
-                    startPause = rs.PauseAccum;
-                }
-                else
-                {
-                    startTicks = (ulong)frameIndex;
-                    startPause = 0d;
-                }
-
                 WakeUpRecord last = seg.WakeUps.Count > 0 ? seg.WakeUps[seg.WakeUps.Count - 1] : null;
                 if (last != null && last.wakeFrame < 0)
                 {
@@ -440,15 +440,55 @@ namespace TwilightReplay
                         wakeFrame = -1
                     });
                 }
-                seg.ActiveWakeStartTicks = startTicks;
-                seg.ActiveWakeStartPause = startPause;
+                seg.ActiveWakeStartTicks = rs.WakeUpMeasureStartTicks;
+                seg.ActiveWakeStartPause = rs.WakeUpMeasureStartPause;
+                seg.ActiveWakeTrackedByTimer = true;
+            }
+            else if (respawnEdge && (rs == null || onlyFirst))
+            {
+                // Fallback respawn tracking when HSRTimer has OnlyRecordFirstWakeUpTime enabled
+                // (so viewers with respawn-aware Wake Up Time enabled still get per-respawn records).
+                // Never disturb an unfinished timer-tracked measurement (e.g. initial wake-up).
+                WakeUpRecord last = seg.WakeUps.Count > 0 ? seg.WakeUps[seg.WakeUps.Count - 1] : null;
+                if (last == null || last.wakeFrame >= 0 || !seg.ActiveWakeTrackedByTimer)
+                {
+                    if (last != null && last.wakeFrame < 0)
+                    {
+                        last.startFrame = frameIndex;
+                    }
+                    else
+                    {
+                        seg.WakeUps.Add(new WakeUpRecord
+                        {
+                            startFrame = frameIndex,
+                            wakeFrame = -1
+                        });
+                    }
+                    seg.ActiveWakeStartTicks = rs != null ? rs.PlayableTicks : (ulong)frameIndex;
+                    seg.ActiveWakeStartPause = rs != null ? rs.PauseAccum : 0d;
+                    seg.ActiveWakeTrackedByTimer = false;
+                }
             }
 
-            if (human == null || seg.WakeUps.Count == 0)
+            if (seg.WakeUps.Count == 0)
                 return;
 
             WakeUpRecord current = seg.WakeUps[seg.WakeUps.Count - 1];
             if (current.wakeFrame >= 0)
+                return;
+
+            if (seg.ActiveWakeTrackedByTimer && rs != null)
+            {
+                if (!rs.WakeUpTicks.HasValue || rs.WakeUpMeasureStartTicks != seg.ActiveWakeStartTicks)
+                    return;
+
+                current.wakeFrame = frameIndex;
+                current.wakeTicks = unchecked((long)rs.WakeUpTicks.Value);
+                current.wakePauseMs = (long)Math.Round(rs.WakeUpPause * 1000.0);
+                return;
+            }
+
+            if (human == null)
                 return;
 
             if (human.state == HumanState.Spawning ||
@@ -457,12 +497,7 @@ namespace TwilightReplay
                 return;
 
             current.wakeFrame = frameIndex;
-            if (rs != null && rs.WakeUpTicks.HasValue && rs.WakeUpMeasureStartTicks == seg.ActiveWakeStartTicks)
-            {
-                current.wakeTicks = unchecked((long)rs.WakeUpTicks.Value);
-                current.wakePauseMs = (long)Math.Round(rs.WakeUpPause * 1000.0);
-            }
-            else if (rs != null)
+            if (rs != null)
             {
                 ulong dtTicks = rs.PlayableTicks >= seg.ActiveWakeStartTicks
                     ? rs.PlayableTicks - seg.ActiveWakeStartTicks
