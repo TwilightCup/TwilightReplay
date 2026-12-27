@@ -460,7 +460,7 @@ namespace TwilightReplay
             string timeStr = TwrFormat.FormatDurationMs(item.DisplayDurationMs);
             string runner = !string.IsNullOrEmpty(item.PlayerName) ? item.PlayerName : "Player";
             string tag = !string.IsNullOrEmpty(item.CategoryKey) ? item.CategoryKey : "Any";
-            string statusStr = !item.IsValid ? "INVALID" : (item.IsPbBadge ? "PB" : "Valid");
+            string statusStr = item.IsValid ? "Valid" : "INVALID";
 
             Color bg = item.IsValid
                 ? new Color(1f, 1f, 1f, 0.22f)
@@ -513,7 +513,7 @@ namespace TwilightReplay
 
             Color statusColor = !item.IsValid
                 ? new Color(0.65f, 0.05f, 0.08f, 1f)
-                : (item.IsPbBadge ? new Color(0.04f, 0.42f, 0.14f, 1f) : new Color(0.14f, 0.24f, 0.16f, 0.95f));
+                : new Color(0.14f, 0.24f, 0.16f, 0.95f);
             TextMeshProUGUI statusText = UiUtil.CreateLabel("Status", btn.transform, statusStr, 16f,
                 statusColor, TextAlignmentOptions.Center, true);
             statusText.gameObject.AddComponent<LayoutElement>().preferredWidth = 76f;

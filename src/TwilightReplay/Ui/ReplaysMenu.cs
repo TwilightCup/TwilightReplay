@@ -598,7 +598,7 @@ namespace TwilightReplay
                 Color.white, TextAlignmentOptions.Center, true);
             dateLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 155f;
 
-            string statusStr = !item.IsValid ? "INVALID" : (item.IsPbBadge ? "PB" : "Valid");
+            string statusStr = item.IsValid ? "Valid" : "INVALID";
             TextMeshProUGUI statusLbl = UiUtil.CreateLabel("Status", btn.transform, statusStr, 16f,
                 Color.white, TextAlignmentOptions.Center, true);
             statusLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 115f;
@@ -677,8 +677,6 @@ namespace TwilightReplay
                 row.Date.CrossFadeColor(new Color(0.78f, 0.82f, 0.88f, 1f), dur, true, true);
                 if (!item.IsValid)
                     row.Status.CrossFadeColor(new Color(1f, 0.45f, 0.45f, 1f), dur, true, true);
-                else if (item.IsPbBadge)
-                    row.Status.CrossFadeColor(new Color(0.45f, 1f, 0.60f, 1f), dur, true, true);
                 else
                     row.Status.CrossFadeColor(new Color(0.80f, 0.92f, 0.84f, 1f), dur, true, true);
             }
@@ -690,8 +688,6 @@ namespace TwilightReplay
                 row.Date.CrossFadeColor(new Color(0.15f, 0.15f, 0.15f, 0.88f), dur, true, true);
                 if (!item.IsValid)
                     row.Status.CrossFadeColor(new Color(0.65f, 0.05f, 0.08f, 1f), dur, true, true);
-                else if (item.IsPbBadge)
-                    row.Status.CrossFadeColor(new Color(0.04f, 0.42f, 0.14f, 1f), dur, true, true);
                 else
                     row.Status.CrossFadeColor(new Color(0.14f, 0.24f, 0.16f, 0.95f), dur, true, true);
             }

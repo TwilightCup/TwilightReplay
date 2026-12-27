@@ -52,7 +52,6 @@ namespace TwilightReplay
         public string CategoryKey;
         public bool IsValid;
         public string[] InvalidReasons;
-        public bool IsPbBadge;
         public bool CanExportSingleLevel;
         public string CreatedUtc;
     }

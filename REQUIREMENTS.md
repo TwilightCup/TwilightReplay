@@ -104,7 +104,7 @@ Because timing, validity, tag classification, and personal best (PB) tracking be
   - **Player Name**: populated at save time from `PlayerNameOverride` if non-empty; otherwise from `SteamFriends.GetPersonaName()` when `SteamManager.Initialized` is true; otherwise `"Player"`.
   - **No Skin Data**: player customization/skin textures and models are NOT stored; playback renders using the local viewer's active character appearance.
   - **Run Metadata**: format version, `TwilightReplay` version, `HSRTimer` version, replay GUID, UTC timestamp (`createdUtc`), `playerName`, `categoryKey`, `enabledTags[]`, `isValid`, `invalidReasons[]`, `isMansionRun`, `maxMansionEndLevel`, `totalPlayableTicks`, `totalDurationMs`, `fixedDeltaTime`, and `segments[]`.
-  - **Per-Segment Metadata**: `levelKey`, `machineLevelId`, `levelType` (`WorkshopItemSource`), `levelNumber`, `workshopId`, `levelFolder`, `displayName`, `levelNetHash`, `segmentDurationTicks`, `segmentDurationMs`, `cumulativeDurationMs`, `isValid`, `invalidReasons[]`, `wasIlPb`, `wasMlPrefixPb`, `playableFrameCount`, `transitionFrameCount`, `payloadOffset`, `payloadCompressedLength`.
+  - **Per-Segment Metadata**: `levelKey`, `machineLevelId`, `levelType` (`WorkshopItemSource`), `levelNumber`, `workshopId`, `levelFolder`, `displayName`, `levelNetHash`, `segmentDurationTicks`, `segmentDurationMs`, `cumulativeDurationMs`, `isValid`, `invalidReasons[]`, `playableFrameCount`, `transitionFrameCount`, `payloadOffset`, `payloadCompressedLength`.
 - **R4.3 Per-Frame Data Captured**
   - **Scene & Physics Objects (`NetScope` streams)**: every active `NetScope`'s bit-packed full-state `NetStream` (`UseBuffedSize()` bytes + exact bit length `position`) and optional `eventStream`, tagged with `ScopeKind` (`Player = 1`, `Scene = 2`, `Dynamic = 3`) and `originalNetId` so `NetPlayer` never collides with dynamic `ShatterBase` scopes across sessions (**Appendix C.2**).
   - **Dedicated 17-Segment Player Ragdoll Pose Track**: world position (`Vector3`) and rotation (`Quaternion`) of all 17 `Ragdoll` segments (`partBall`, `partHips`, `partWaist`, `partChest`, `partHead`, `partLeftArm`, `partLeftForearm`, `partLeftHand`, `partRightArm`, `partRightForearm`, `partRightHand`, `partLeftThigh`, `partLeftLeg`, `partLeftFoot`, `partRightThigh`, `partRightLeg`, `partRightFoot`). Serves both to reproduce the 4 non-networked hand/foot segments accurately during full-scene playback and as the forward-compatible data track for Phase 2 Ghost Mode.
@@ -192,7 +192,7 @@ Because timing, validity, tag classification, and personal best (PB) tracking be
   - In `LevelSelectMenu2`, when not in multiplayer/lobby mode (`!isMultiplayer && !NetGame.isNetStarted && displayMode != BuiltInLobbies && displayMode != WorkshopLobbies`):
     - Overlays a semi-transparent, scrollable uGUI **Single-Level Replays Panel** directly over the large level preview area (`levelImage` for Campaign / EditorPicks / SubscribedWorkshop; `LevelDescriptionPanel` for LocalWorkshop), anchored cleanly (e.g., right/bottom portion of the preview card with a collapse/expand toggle if desired so the thumbnail stays readable).
     - Automatically refreshes whenever `boundLevel` changes (`BindLevel` / `SelectItem` / `Rebind`).
-    - Displays local single-level replays mapped to that level, showing player name, segment time, Tag category, PB/Invalid badge; clicking an item launches single-level playback immediately.
+    - Displays local single-level replays mapped to that level, showing player name, segment time, Tag category, Valid/Invalid status; clicking an item launches single-level playback immediately.
     - Hidden automatically in multiplayer / lobby selection modes.
 - **R7.2 `LevelSelectMenu2` Top-Bar "Replays" Button**
   - Clones an existing native button into `LevelSelectMenu2.topPanel` (stripping `I2.Loc.Localize` components, guarding against duplicate injection across scene loads, following `TwilightCore` best practices).
@@ -206,7 +206,7 @@ Because timing, validity, tag classification, and personal best (PB) tracking be
       - Single-Level section: list of levels that have local replays (using localized/display level names).
     - **Center/Right Column — Replay List & Details**:
       - Filter bar: Tag category dropdown/cycle (`All` + all present `categoryKey`s) and Sort toggle (`Fastest Time` / `Newest Date`).
-      - Scrollable replay list showing: Player Name, formatted Time (endpoint cumulative time for prefix-included ML items; level segment time for IL items), Tag Category, Date, PB badge / Invalid badge.
+      - Scrollable replay list showing: Player Name, formatted Time (endpoint cumulative time for prefix-included ML items; level segment time for IL items), Tag Category, Date, Valid / Invalid status.
       - Detail/Action bar for the selected replay:
         - **Play** (single-level or multi-level depending on active view)
         - **Export Single Level** (visible when viewing an IL entry projected from a multi-level `.twr`)

@@ -68,7 +68,6 @@ namespace TwilightReplay
 
             SegmentManifest outSeg = srcSeg.Clone();
             outSeg.cumulativeDurationMs = srcSeg.segmentDurationMs;
-            outSeg.wasMlPrefixPb = false;
             outSeg.playableFrameCount = trimmedFrames.Count;
             outSeg.transitionFrameCount = 0;
             outSeg.payloadOffset = 0;

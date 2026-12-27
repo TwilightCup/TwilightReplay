@@ -73,8 +73,6 @@ namespace TwilightReplay
         public long cumulativeDurationMs;
         public bool isValid = true;
         public string[] invalidReasons = new string[0];
-        public bool wasIlPb;
-        public bool wasMlPrefixPb;
         public int playableFrameCount;
         public int transitionFrameCount;
         public long payloadOffset;
@@ -131,8 +129,6 @@ namespace TwilightReplay
                 cumulativeDurationMs = cumulativeDurationMs,
                 isValid = isValid,
                 invalidReasons = CloneStrings(invalidReasons),
-                wasIlPb = wasIlPb,
-                wasMlPrefixPb = wasMlPrefixPb,
                 playableFrameCount = playableFrameCount,
                 transitionFrameCount = transitionFrameCount,
                 payloadOffset = payloadOffset,

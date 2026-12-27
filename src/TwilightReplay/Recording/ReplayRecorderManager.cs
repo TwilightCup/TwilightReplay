@@ -41,6 +41,8 @@ namespace TwilightReplay
             public bool IsMansionRunStart;
             public bool PbIsMansionRun;
             public int MansionPrefixEndLevel = -1;
+            public bool WasIlPb;
+            public bool WasMlPrefixPb;
         }
 
         private const int PerfWindowFrames = 300;
@@ -280,8 +282,8 @@ namespace TwilightReplay
 
             if (info.Pb != null)
             {
-                m.wasIlPb = info.Pb.IsNewIlPb;
-                m.wasMlPrefixPb = info.Pb.IsNewMlPrefixPb;
+                seg.WasIlPb = info.Pb.IsNewIlPb;
+                seg.WasMlPrefixPb = info.Pb.IsNewMlPrefixPb;
                 seg.PbIsMansionRun = info.Pb.IsMansionRun;
                 seg.MansionPrefixEndLevel = info.Pb.MansionPrefixEndLevel;
             }
@@ -295,7 +297,7 @@ namespace TwilightReplay
                 ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
                     "Rec[SegmentEnd] level={0} dur={1} frames={2} valid={3} ilPb={4} mlPb={5} rawScope={6:F1}KB",
                     m.levelKey, TwrFormat.FormatDurationMs(m.segmentDurationMs), m.playableFrameCount,
-                    m.isValid, m.wasIlPb, m.wasMlPrefixPb, _perfSegmentScopeBytes / 1024.0));
+                    m.isValid, seg.WasIlPb, seg.WasMlPrefixPb, _perfSegmentScopeBytes / 1024.0));
             }
             ResetPerfWindow(false);
 
@@ -568,7 +570,7 @@ namespace TwilightReplay
                     break;
 
                 validPrefix.Add(seg);
-                if (seg.Manifest.wasIlPb || seg.Manifest.wasMlPrefixPb)
+                if (seg.WasIlPb || seg.WasMlPrefixPb)
                     hasPb = true;
             }
 

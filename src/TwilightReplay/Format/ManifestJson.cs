@@ -112,8 +112,6 @@ namespace TwilightReplay
             AppendLongField(sb, "cumulativeDurationMs", seg.cumulativeDurationMs, true);
             AppendBoolField(sb, "isValid", seg.isValid, true);
             AppendStringArrayField(sb, "invalidReasons", seg.invalidReasons, true);
-            AppendBoolField(sb, "wasIlPb", seg.wasIlPb, true);
-            AppendBoolField(sb, "wasMlPrefixPb", seg.wasMlPrefixPb, true);
             AppendIntField(sb, "playableFrameCount", seg.playableFrameCount, true);
             AppendIntField(sb, "transitionFrameCount", seg.transitionFrameCount, true);
             AppendLongField(sb, "payloadOffset", seg.payloadOffset, true);
@@ -138,8 +136,6 @@ namespace TwilightReplay
                 cumulativeDurationMs = GetLong(obj, "cumulativeDurationMs", 0L),
                 isValid = GetBool(obj, "isValid", true),
                 invalidReasons = GetStringArray(obj, "invalidReasons"),
-                wasIlPb = GetBool(obj, "wasIlPb", false),
-                wasMlPrefixPb = GetBool(obj, "wasMlPrefixPb", false),
                 playableFrameCount = GetInt(obj, "playableFrameCount", 0),
                 transitionFrameCount = GetInt(obj, "transitionFrameCount", 0),
                 payloadOffset = GetLong(obj, "payloadOffset", 0L),

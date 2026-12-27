@@ -210,7 +210,6 @@ namespace TwilightReplay
                      .Append(" | ").Append(it.PlayerName)
                      .Append(" | ").Append(TwrFormat.FormatDurationMs(it.DisplayDurationMs))
                      .Append(" | ").Append(it.CategoryKey);
-                if (it.IsPbBadge) outSb.Append(" [PB]");
                 if (!it.IsValid) outSb.Append(" [INVALID]");
                 outSb.AppendLine();
             }

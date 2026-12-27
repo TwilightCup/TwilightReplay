@@ -439,7 +439,6 @@ namespace TwilightReplay
                     CategoryKey = manifest.categoryKey,
                     IsValid = seg.isValid,
                     InvalidReasons = SegmentManifest.CloneStrings(seg.invalidReasons),
-                    IsPbBadge = seg.wasIlPb,
                     CanExportSingleLevel = segCount >= 2,
                     CreatedUtc = manifest.createdUtc
                 };
@@ -474,7 +473,6 @@ namespace TwilightReplay
                     CategoryKey = manifest.categoryKey,
                     IsValid = false,
                     InvalidReasons = SegmentManifest.CloneStrings(manifest.invalidReasons),
-                    IsPbBadge = false,
                     CanExportSingleLevel = false,
                     CreatedUtc = manifest.createdUtc
                 });
@@ -493,7 +491,6 @@ namespace TwilightReplay
 
                     if (!IsStandardMansionEndLevel(manifest.maxMansionEndLevel))
                     {
-                        bool prefixPb = manifest.segments[segCount - 1].wasMlPrefixPb;
                         _byCategory[ReplayBrowseCategory.Misc].Add(new ReplayProjectedItem
                         {
                             Source = entry,
@@ -506,7 +503,6 @@ namespace TwilightReplay
                             CategoryKey = manifest.categoryKey,
                             IsValid = true,
                             InvalidReasons = new string[0],
-                            IsPbBadge = prefixPb,
                             CanExportSingleLevel = false,
                             CreatedUtc = manifest.createdUtc
                         });
@@ -526,7 +522,6 @@ namespace TwilightReplay
                         CategoryKey = manifest.categoryKey,
                         IsValid = true,
                         InvalidReasons = new string[0],
-                        IsPbBadge = false,
                         CanExportSingleLevel = false,
                         CreatedUtc = manifest.createdUtc
                     });
@@ -556,7 +551,6 @@ namespace TwilightReplay
                 CategoryKey = manifest.categoryKey,
                 IsValid = true,
                 InvalidReasons = new string[0],
-                IsPbBadge = endpoint.wasMlPrefixPb,
                 CanExportSingleLevel = false,
                 CreatedUtc = manifest.createdUtc
             });
