@@ -17,6 +17,7 @@ namespace TwilightReplay
         // Matches TwilightInputOverlay.MouseCursorOverlay.AxisToPixels.
         private const float AxisToPixels = 10f;
         private const float MoveAxisThreshold = 0.1f;
+        private const float ExtendThreshold = 0.01f;
 
         private static Dictionary<Key, KeyCode[]> _keyToKeyCodes;
         private static bool _keyMapInitialized;
@@ -40,8 +41,17 @@ namespace TwilightReplay
 
                 ReplayActionBits bits = ReplayActionBits.None;
                 if (c.jump) bits |= ReplayActionBits.Jump;
-                if (c.leftGrab) bits |= ReplayActionBits.LeftGrab;
-                if (c.rightGrab) bits |= ReplayActionBits.RightGrab;
+                // Human.FixedUpdate clears controls.leftGrab, controls.rightGrab, and
+                // controls.shootingFirework while Spawning, Unconscious, or Dead, even
+                // though controls.leftExtend/rightExtend still hold the raw grab input.
+                bool suppressedGrabState =
+                    human.state == HumanState.Spawning ||
+                    human.state == HumanState.Unconscious ||
+                    human.state == HumanState.Dead;
+                if (c.leftGrab || (suppressedGrabState && c.leftExtend > ExtendThreshold))
+                    bits |= ReplayActionBits.LeftGrab;
+                if (c.rightGrab || (suppressedGrabState && c.rightExtend > ExtendThreshold))
+                    bits |= ReplayActionBits.RightGrab;
                 if (c.unconscious) bits |= ReplayActionBits.Unconscious;
                 if (c.shootingFirework) bits |= ReplayActionBits.ShootFirework;
 
@@ -51,7 +61,9 @@ namespace TwilightReplay
                 if (c.walkLocalDirection.x > MoveAxisThreshold) bits |= ReplayActionBits.MoveRight;
                 else if (c.walkLocalDirection.x < -MoveAxisThreshold) bits |= ReplayActionBits.MoveLeft;
 
-                // Supplement action bits from live keyboard bindings when controls are active.
+                // Supplement action bits from live keyboard/mouse bindings when controls are active
+                // so held inputs are captured even while Human.FixedUpdate suppresses grab/firework
+                // actions during Spawning, Unconscious, or Dead states.
                 PlayerActions kb = Options.keyboardBindings;
                 if (kb != null && MenuSystem.keyboardState == KeyboardState.None)
                 {
@@ -59,6 +71,11 @@ namespace TwilightReplay
                     if (kb.Back != null && kb.Back.IsPressed) bits |= ReplayActionBits.MoveBack;
                     if (kb.Left != null && kb.Left.IsPressed) bits |= ReplayActionBits.MoveLeft;
                     if (kb.Right != null && kb.Right.IsPressed) bits |= ReplayActionBits.MoveRight;
+                    if (kb.Jump != null && kb.Jump.IsPressed) bits |= ReplayActionBits.Jump;
+                    if (kb.LeftHand != null && kb.LeftHand.IsPressed) bits |= ReplayActionBits.LeftGrab;
+                    if (kb.RightHand != null && kb.RightHand.IsPressed) bits |= ReplayActionBits.RightGrab;
+                    if (kb.Unconscious != null && kb.Unconscious.IsPressed) bits |= ReplayActionBits.Unconscious;
+                    if (kb.ShootFireworks != null && kb.ShootFireworks.IsPressed) bits |= ReplayActionBits.ShootFirework;
                 }
 
                 snap.ActionBits = bits;
@@ -92,6 +109,13 @@ namespace TwilightReplay
                 return false;
 
             ReplayActionBits bits = input.ActionBits;
+            // Backward compatibility for replays recorded before CaptureInput preserved
+            // LeftGrab/RightGrab during Spawning/Unconscious/Dead states: LeftExtend and
+            // RightExtend were still recorded from HumanControls.
+            if (input.LeftExtend > ExtendThreshold)
+                bits |= ReplayActionBits.LeftGrab;
+            if (input.RightExtend > ExtendThreshold)
+                bits |= ReplayActionBits.RightGrab;
             if (bits == ReplayActionBits.None)
                 return false;
 
