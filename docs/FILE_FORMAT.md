@@ -31,7 +31,8 @@ Part of the [TwilightReplay Specification](README.md). Covers **R4** and
     `displayName`, `levelNetHash`, `segmentDurationTicks`, `segmentDurationMs`,
     `cumulativeDurationMs`, `isValid`, `invalidReasons[]`,
     `playableFrameCount`, `transitionFrameCount`, `payloadOffset`,
-    `payloadCompressedLength`.
+    `payloadCompressedLength`, and optional `wakeUps[]` (`startFrame`,
+    `wakeFrame`, `wakeTicks`, `wakePauseMs`).
 - **R4.3 Per-Frame Data Captured**
   - **Scene & Physics Objects (`NetScope` columnar tracks)**: every active
     `Scene` and `Dynamic` `NetScope`'s bit-packed full-state `NetStream`

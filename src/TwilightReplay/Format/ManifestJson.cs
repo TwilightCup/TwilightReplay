@@ -115,7 +115,27 @@ namespace TwilightReplay
             AppendIntField(sb, "playableFrameCount", seg.playableFrameCount, true);
             AppendIntField(sb, "transitionFrameCount", seg.transitionFrameCount, true);
             AppendLongField(sb, "payloadOffset", seg.payloadOffset, true);
-            AppendIntField(sb, "payloadCompressedLength", seg.payloadCompressedLength, false);
+            if (seg.wakeUps != null && seg.wakeUps.Count > 0)
+            {
+                AppendIntField(sb, "payloadCompressedLength", seg.payloadCompressedLength, true);
+                sb.Append("\"wakeUps\":[");
+                for (int i = 0; i < seg.wakeUps.Count; i++)
+                {
+                    if (i > 0) sb.Append(',');
+                    WakeUpRecord w = seg.wakeUps[i];
+                    sb.Append('{');
+                    AppendIntField(sb, "startFrame", w != null ? w.startFrame : 0, true);
+                    AppendIntField(sb, "wakeFrame", w != null ? w.wakeFrame : -1, true);
+                    AppendLongField(sb, "wakeTicks", w != null ? w.wakeTicks : 0L, true);
+                    AppendLongField(sb, "wakePauseMs", w != null ? w.wakePauseMs : 0L, false);
+                    sb.Append('}');
+                }
+                sb.Append(']');
+            }
+            else
+            {
+                AppendIntField(sb, "payloadCompressedLength", seg.payloadCompressedLength, false);
+            }
             sb.Append('}');
         }
 
@@ -141,6 +161,22 @@ namespace TwilightReplay
                 payloadOffset = GetLong(obj, "payloadOffset", 0L),
                 payloadCompressedLength = GetInt(obj, "payloadCompressedLength", 0)
             };
+            List<object> wakeArr = GetArray(obj, "wakeUps");
+            if (wakeArr != null)
+            {
+                for (int i = 0; i < wakeArr.Count; i++)
+                {
+                    var wObj = wakeArr[i] as Dictionary<string, object>;
+                    if (wObj == null) continue;
+                    seg.wakeUps.Add(new WakeUpRecord
+                    {
+                        startFrame = GetInt(wObj, "startFrame", 0),
+                        wakeFrame = GetInt(wObj, "wakeFrame", -1),
+                        wakeTicks = GetLong(wObj, "wakeTicks", 0L),
+                        wakePauseMs = GetLong(wObj, "wakePauseMs", 0L)
+                    });
+                }
+            }
             seg.Normalize();
             return seg;
         }

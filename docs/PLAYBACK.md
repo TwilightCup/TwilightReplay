@@ -123,14 +123,17 @@ Part of the [TwilightReplay Specification](README.md). Covers **R6**.
     `ComputeCurrentTiming` helper shared with `PlaybackHud` (`CurrentElapsedMs`
     and `CurrentSegmentElapsedMs`).
   - Synchronizes Game Time, Segment Time, Last Segment, Total at Last Segment,
-    Current State (`LoadingLevel`, `PlayingLevel`, `Paused`), recorded
+    Current State (`LoadingLevel`, `PlayingLevel`, `Paused`), Wake Up Time
+    (evaluated from per-segment recorded `wakeUps[]` respecting the viewer's
+    `OnlyRecordFirstWakeUpTime` setting, clearing to `null` before wake-up,
+    during respawns, and during loading/transition frames), recorded
     `EnabledTags` (empty array hides the tags line and renders no-tags in
     `{category}`), and accumulated recorded `InvalidReasons` (accumulated
     case-insensitively across segments `0..i` with fallback to
     `manifest.invalidReasons`), ensuring `HSRTimer` custom-text templates stay
     consistent with the replay without mutating `TimerCore.State` or
     `Time.timeScale`.
-  - Real-time, WakeUp, and Last Run fields are left `null`; during inter-level
+  - Real-time and Last Run fields are left `null`; during inter-level
     transition frames and upon reaching the final completed frame, Game Time
     and Segment Time freeze at the exact recorded segment/cumulative endpoint
     duration (honoring `segmentDurationTicks` and pause deltas for

@@ -1595,10 +1595,55 @@ namespace TwilightReplay
             _hudSnapshot.LastSegmentSeconds = lastSegmentSec;
             _hudSnapshot.LastRunSeconds = null;
             _hudSnapshot.CurrentState = displayState;
-            _hudSnapshot.WakeUpSeconds = null;
+            _hudSnapshot.WakeUpSeconds = ComputeWakeUpSeconds(activeSlot, displayState);
             _hudSnapshot.EnabledTags = _displayEnabledTags;
             _hudSnapshot.InvalidReasons = activeSlot.AccumulatedInvalidReasons;
             return _hudSnapshot;
+        }
+
+        private double? ComputeWakeUpSeconds(PlaybackSegmentSlot activeSlot, GameState displayState)
+        {
+            if (activeSlot == null || activeSlot.Manifest == null)
+                return null;
+            if (_loadingSegment || displayState == GameState.LoadingLevel)
+                return null;
+
+            bool isInTransition = activeSlot.FrameCount > activeSlot.PlayableFrameCount && _localFrameInt >= activeSlot.PlayableFrameCount;
+            bool isFinalCompleted = _reachedPlaybackEnd && (_playbackPosIndex == _playbackSegments.Count - 1);
+            if (isInTransition || isFinalCompleted)
+                return null;
+
+            List<WakeUpRecord> wakeUps = activeSlot.Manifest.wakeUps;
+            if (wakeUps == null || wakeUps.Count == 0)
+                return null;
+
+            int clampedFrame = _localFrameInt < 0 ? 0 : _localFrameInt;
+            bool onlyFirst = HSRTimer.ConfigService.Instance != null
+                && HSRTimer.ConfigService.Instance.Settings != null
+                && HSRTimer.ConfigService.Instance.Settings.OnlyRecordFirstWakeUpTime;
+
+            WakeUpRecord selected = null;
+            if (onlyFirst)
+            {
+                selected = wakeUps[0];
+            }
+            else
+            {
+                for (int i = wakeUps.Count - 1; i >= 0; i--)
+                {
+                    WakeUpRecord w = wakeUps[i];
+                    if (w != null && w.startFrame <= clampedFrame)
+                    {
+                        selected = w;
+                        break;
+                    }
+                }
+            }
+
+            if (selected == null || selected.wakeFrame < 0 || clampedFrame < selected.wakeFrame)
+                return null;
+
+            return selected.wakeTicks * (double)_fixedDeltaTime + selected.wakePauseMs / 1000.0;
         }
 
         private static string ResolveSegmentLabel(SegmentManifest seg, int index)

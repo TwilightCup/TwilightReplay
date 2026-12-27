@@ -55,6 +55,29 @@ namespace TwilightReplay
     }
 
     /// <summary>
+    /// Recorded wake-up measurement interval within a segment for HSRTimer HUD playback sync (R6.8).
+    /// </summary>
+    [Serializable]
+    public sealed class WakeUpRecord
+    {
+        public int startFrame;
+        public int wakeFrame = -1;
+        public long wakeTicks;
+        public long wakePauseMs;
+
+        public WakeUpRecord Clone()
+        {
+            return new WakeUpRecord
+            {
+                startFrame = startFrame,
+                wakeFrame = wakeFrame,
+                wakeTicks = wakeTicks,
+                wakePauseMs = wakePauseMs
+            };
+        }
+    }
+
+    /// <summary>
     /// Per-segment metadata and payload byte locator inside a .twr manifest (R4.2, Appendix A).
     /// </summary>
     [Serializable]
@@ -77,6 +100,7 @@ namespace TwilightReplay
         public int transitionFrameCount;
         public long payloadOffset;
         public int payloadCompressedLength;
+        public List<WakeUpRecord> wakeUps = new List<WakeUpRecord>();
 
         public void Normalize()
         {
@@ -88,6 +112,7 @@ namespace TwilightReplay
             if (invalidReasons == null) invalidReasons = new string[0];
             if (playableFrameCount < 0) playableFrameCount = 0;
             if (transitionFrameCount < 0) transitionFrameCount = 0;
+            if (wakeUps == null) wakeUps = new List<WakeUpRecord>();
         }
 
         /// <summary>
@@ -132,9 +157,23 @@ namespace TwilightReplay
                 playableFrameCount = playableFrameCount,
                 transitionFrameCount = transitionFrameCount,
                 payloadOffset = payloadOffset,
-                payloadCompressedLength = payloadCompressedLength
+                payloadCompressedLength = payloadCompressedLength,
+                wakeUps = CloneWakeUps(wakeUps)
             };
             copy.Normalize();
+            return copy;
+        }
+
+        internal static List<WakeUpRecord> CloneWakeUps(List<WakeUpRecord> source)
+        {
+            var copy = new List<WakeUpRecord>();
+            if (source == null)
+                return copy;
+            for (int i = 0; i < source.Count; i++)
+            {
+                if (source[i] != null)
+                    copy.Add(source[i].Clone());
+            }
             return copy;
         }
 
