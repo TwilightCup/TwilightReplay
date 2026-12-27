@@ -671,22 +671,12 @@ namespace TwilightReplay
                     row.Button.targetGraphic.CrossFadeColor(bg, 0f, true, true);
             }
 
-            if (selected)
-            {
-                row.Rank.CrossFadeColor(new Color(0.85f, 0.88f, 0.92f, 1f), dur, true, true);
-                row.Runner.CrossFadeColor(Color.white, dur, true, true);
-                row.Time.CrossFadeColor(new Color(1f, 0.90f, 0.55f, 1f), dur, true, true);
-                row.Tag.CrossFadeColor(new Color(0.88f, 0.90f, 0.94f, 1f), dur, true, true);
-                row.Date.CrossFadeColor(new Color(0.78f, 0.82f, 0.88f, 1f), dur, true, true);
-            }
-            else
-            {
-                row.Rank.CrossFadeColor(new Color(0.15f, 0.15f, 0.15f, 0.90f), dur, true, true);
-                row.Runner.CrossFadeColor(Color.black, dur, true, true);
-                row.Time.CrossFadeColor(new Color(0.10f, 0.10f, 0.10f, 1f), dur, true, true);
-                row.Tag.CrossFadeColor(new Color(0.12f, 0.12f, 0.12f, 0.92f), dur, true, true);
-                row.Date.CrossFadeColor(new Color(0.15f, 0.15f, 0.15f, 0.88f), dur, true, true);
-            }
+            Color textColor = selected ? Color.white : Color.black;
+            row.Rank.CrossFadeColor(textColor, dur, true, true);
+            row.Runner.CrossFadeColor(textColor, dur, true, true);
+            row.Time.CrossFadeColor(textColor, dur, true, true);
+            row.Tag.CrossFadeColor(textColor, dur, true, true);
+            row.Date.CrossFadeColor(textColor, dur, true, true);
         }
 
         private void UpdateActionBar()

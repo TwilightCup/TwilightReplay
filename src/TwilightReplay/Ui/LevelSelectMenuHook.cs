@@ -502,7 +502,7 @@ namespace TwilightReplay
 
             string rankStr = rank > 0 ? "#" + rank : "";
             TextMeshProUGUI rankText = UiUtil.CreateLabel("Rank", btn.transform, rankStr, 16f,
-                new Color(0.15f, 0.15f, 0.15f, 0.90f), TextAlignmentOptions.Left, true);
+                Color.black, TextAlignmentOptions.Left, true);
             rankText.gameObject.AddComponent<LayoutElement>().preferredWidth = 44f;
 
             TextMeshProUGUI runnerText = UiUtil.CreateLabel("Runner", btn.transform, runner, 18f,
@@ -510,11 +510,11 @@ namespace TwilightReplay
             runnerText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
             TextMeshProUGUI timeText = UiUtil.CreateLabel("Time", btn.transform, timeStr, 18f,
-                new Color(0.10f, 0.10f, 0.10f, 1f), TextAlignmentOptions.Right, true);
+                Color.black, TextAlignmentOptions.Right, true);
             timeText.gameObject.AddComponent<LayoutElement>().preferredWidth = 104f;
 
             TextMeshProUGUI tagText = UiUtil.CreateLabel("Tag", btn.transform, tag, 16f,
-                new Color(0.12f, 0.12f, 0.12f, 0.92f), TextAlignmentOptions.Right, true);
+                Color.black, TextAlignmentOptions.Right, true);
             tagText.gameObject.AddComponent<LayoutElement>().preferredWidth = 88f;
 
             ReplayProjectedItem captured = item;
