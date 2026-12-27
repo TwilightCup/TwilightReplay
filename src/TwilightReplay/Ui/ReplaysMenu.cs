@@ -198,15 +198,20 @@ namespace TwilightReplay
             hlg.childForceExpandHeight = true;
 
             TextMeshProUGUI titleText = UiUtil.CreateLabel("Title", bar.transform, "Replays", 38f, Color.white, TextAlignmentOptions.Left, false);
-            titleText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
+            var titleLe = titleText.gameObject.AddComponent<LayoutElement>();
+            titleLe.preferredWidth = 252f;
+            titleLe.minWidth = 252f;
 
-            Button tagBtn = UiUtil.CreateNativeButton("TagFilterBtn", bar.transform, "", 19f, out _tagFilterLabel, TextAlignmentOptions.Center, true);
-            tagBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 175f;
+            Button tagBtn = UiUtil.CreateNativeButton("TagFilterBtn", bar.transform, "", 19f, out _tagFilterLabel, TextAlignmentOptions.Left, true);
+            tagBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 185f;
             tagBtn.onClick.AddListener(CycleTagFilter);
 
-            Button sortBtn = UiUtil.CreateNativeButton("SortBtn", bar.transform, "", 19f, out _sortLabel, TextAlignmentOptions.Center, true);
+            Button sortBtn = UiUtil.CreateNativeButton("SortBtn", bar.transform, "", 19f, out _sortLabel, TextAlignmentOptions.Left, true);
             sortBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 170f;
             sortBtn.onClick.AddListener(ToggleSortMode);
+
+            GameObject spacer = UiUtil.NewUiObject("HeaderSpacer", bar.transform);
+            spacer.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
             TextMeshProUGUI unusedLabel;
             Button openBtn = UiUtil.CreateNativeButton("OpenFolderBtn", bar.transform, "Open Folder", 19f, out unusedLabel, TextAlignmentOptions.Center, true);
@@ -244,7 +249,7 @@ namespace TwilightReplay
                 out _categoryContent);
             var catLe = catScroll.gameObject.AddComponent<LayoutElement>();
             catLe.preferredWidth = 250f;
-            catLe.minWidth = 220f;
+            catLe.minWidth = 250f;
 
             // Right column: Header + List + Detail/Action Bar
             GameObject rightCol = UiUtil.NewUiObject("RightColumn", body.transform);
