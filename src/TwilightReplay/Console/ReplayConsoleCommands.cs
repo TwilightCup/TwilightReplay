@@ -189,9 +189,9 @@ namespace TwilightReplay
             ReplayBrowseCategory cat;
             List<ReplayProjectedItem> items;
             if (TryParseCategory(lower, out cat))
-                items = lib.GetCategoryItems(cat, "All", ReplaySortMode.FastestTime);
+                items = lib.GetCategoryItems(cat, null, ReplaySortMode.FastestTime);
             else
-                items = lib.GetSingleLevelItems(filter, "All", ReplaySortMode.FastestTime);
+                items = lib.GetSingleLevelItems(filter, null, ReplaySortMode.FastestTime);
 
             if (items.Count == 0)
             {

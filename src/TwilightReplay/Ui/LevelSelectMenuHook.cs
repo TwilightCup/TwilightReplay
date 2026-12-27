@@ -19,6 +19,12 @@ namespace TwilightReplay
     {
         private const string ReplaysButtonName = "TwilightReplayButton";
         private const string OverlayPanelName = "TwilightReplayLevelOverlay";
+        private const string FilterBarName = "TwilightReplayLevelFilterBar";
+        private const float FilterBarMinVerticalMargin = 8f;
+        private const float FilterBarMinHeight = 24f;
+        private const float FilterBarMaxHeight = 46f;
+        private const float FilterBarFallbackSlotHeight = 54f;
+        private const float FilterBarPreferredWidth = 363f;
 
         private static readonly FieldInfo BoundLevelField =
             typeof(LevelSelectMenu2).GetField("boundLevel", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -32,6 +38,10 @@ namespace TwilightReplay
             public Button TopButton;
             public GameObject OverlayRoot;
             public RectTransform OverlayRt;
+            public GameObject FilterBarRoot;
+            public RectTransform FilterBarRt;
+            public TextMeshProUGUI TagFilterLabel;
+            public TextMeshProUGUI SortLabel;
             public RectTransform ListContent;
             public TextMeshProUGUI EmptyLabel;
             public string LastLevelKey;
@@ -42,6 +52,7 @@ namespace TwilightReplay
         private readonly Dictionary<int, HookState> _hooks = new Dictionary<int, HookState>();
         private readonly List<int> _staleIds = new List<int>();
         private readonly Vector3[] _targetCorners = new Vector3[4];
+        private readonly Vector3[] _legendCorners = new Vector3[4];
 
         private bool _replaysMenuInjected;
         private float _nextScanTime;
@@ -68,6 +79,7 @@ namespace TwilightReplay
                 return;
             _subscribed = true;
             ReplayLibrary.Instance.LibraryChanged += MarkAllDirty;
+            ReplayBrowseFilter.Changed += MarkAllDirty;
             LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
         }
 
@@ -77,6 +89,7 @@ namespace TwilightReplay
                 return;
             _subscribed = false;
             ReplayLibrary.Instance.LibraryChanged -= MarkAllDirty;
+            ReplayBrowseFilter.Changed -= MarkAllDirty;
             LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
         }
 
@@ -296,6 +309,10 @@ namespace TwilightReplay
             if (existing != null)
                 Destroy(existing.gameObject);
 
+            Transform existingFilterBar = FindChildRecursive(parent, FilterBarName);
+            if (existingFilterBar != null)
+                Destroy(existingFilterBar.gameObject);
+
             GameObject root = UiUtil.NewUiObject(OverlayPanelName, parent);
             var rootRt = root.GetComponent<RectTransform>();
             rootRt.anchorMin = new Vector2(0.5f, 0.5f);
@@ -328,8 +345,54 @@ namespace TwilightReplay
             emptyLe.preferredHeight = 36f;
             emptyLe.flexibleHeight = 0f;
 
+            // Tag filter and Sort mode buttons anchored below the bottom-left of the preview image
+            GameObject filterBar = UiUtil.NewUiObject(FilterBarName, parent);
+            var filterBarRt = filterBar.GetComponent<RectTransform>();
+            filterBarRt.anchorMin = new Vector2(0.5f, 0.5f);
+            filterBarRt.anchorMax = new Vector2(0.5f, 0.5f);
+            filterBarRt.pivot = new Vector2(0f, 1f);
+            var filterBarIgnore = filterBar.AddComponent<LayoutElement>();
+            filterBarIgnore.ignoreLayout = true;
+            filterBar.SetActive(false);
+
+            var filterHlg = filterBar.AddComponent<HorizontalLayoutGroup>();
+            filterHlg.spacing = 8f;
+            filterHlg.childAlignment = TextAnchor.MiddleLeft;
+            filterHlg.childForceExpandWidth = false;
+            filterHlg.childForceExpandHeight = true;
+
+            TextMeshProUGUI tagLabel;
+            Button tagBtn = UiUtil.CreateNativeButton(
+                "TagFilterBtn",
+                filterBar.transform,
+                ReplayBrowseFilter.FormatTagLabel(),
+                19f,
+                out tagLabel,
+                TextAlignmentOptions.Left,
+                true);
+            tagLabel.enableWordWrapping = false;
+            tagBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 185f;
+            tagBtn.onClick.AddListener(ReplayBrowseFilter.CycleTagFilter);
+
+            TextMeshProUGUI sortLabel;
+            Button sortBtn = UiUtil.CreateNativeButton(
+                "SortBtn",
+                filterBar.transform,
+                ReplayBrowseFilter.FormatSortLabel(),
+                19f,
+                out sortLabel,
+                TextAlignmentOptions.Left,
+                true);
+            sortLabel.enableWordWrapping = false;
+            sortBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 170f;
+            sortBtn.onClick.AddListener(ReplayBrowseFilter.ToggleSortMode);
+
             st.OverlayRoot = root;
             st.OverlayRt = rootRt;
+            st.FilterBarRoot = filterBar;
+            st.FilterBarRt = filterBarRt;
+            st.TagFilterLabel = tagLabel;
+            st.SortLabel = sortLabel;
             st.ListContent = content;
             st.EmptyLabel = emptyLabel;
         }
@@ -362,8 +425,7 @@ namespace TwilightReplay
 
             if (isMp || !lsm2.gameObject.activeInHierarchy)
             {
-                if (st.OverlayRoot.activeSelf)
-                    st.OverlayRoot.SetActive(false);
+                SetOverlayActive(st, false);
                 return;
             }
 
@@ -372,8 +434,7 @@ namespace TwilightReplay
             WorkshopLevelMetadata bound = ReadBoundLevel(lsm2);
             if (target == null || bound == null)
             {
-                if (st.OverlayRoot.activeSelf)
-                    st.OverlayRoot.SetActive(false);
+                SetOverlayActive(st, false);
                 return;
             }
 
@@ -384,11 +445,13 @@ namespace TwilightReplay
                 st.Dirty = true;
             }
 
-            if (!st.OverlayRoot.activeSelf)
+            if (!st.OverlayRoot.activeSelf || (st.FilterBarRoot != null && !st.FilterBarRoot.activeSelf))
             {
-                st.OverlayRoot.SetActive(true);
+                SetOverlayActive(st, true);
                 UiUtil.EnsureGraphicRaycaster(lsm2.transform);
             }
+
+            ReplayBrowseFilter.PollSelectedTags();
 
             if (st.Dirty)
             {
@@ -397,6 +460,14 @@ namespace TwilightReplay
             }
 
             PositionOverlayOverTarget(st, target);
+        }
+
+        private static void SetOverlayActive(HookState st, bool active)
+        {
+            if (st.OverlayRoot != null && st.OverlayRoot && st.OverlayRoot.activeSelf != active)
+                st.OverlayRoot.SetActive(active);
+            if (st.FilterBarRoot != null && st.FilterBarRoot && st.FilterBarRoot.activeSelf != active)
+                st.FilterBarRoot.SetActive(active);
         }
 
         private void PositionOverlayOverTarget(HookState st, GameObject target)
@@ -418,13 +489,87 @@ namespace TwilightReplay
             st.OverlayRt.localPosition = new Vector3((bl.x + tr.x) * 0.5f, tr.y, 0f);
             st.OverlayRt.sizeDelta = new Vector2(width, height);
             st.OverlayRoot.transform.SetAsLastSibling();
+
+            if (st.FilterBarRt != null && st.FilterBarRoot != null && st.FilterBarRoot)
+            {
+                float availableSlot = ResolveFilterBarSlotHeight(parentRt, bl.y);
+                float barHeight = Mathf.Clamp(
+                    availableSlot - FilterBarMinVerticalMargin * 2f,
+                    FilterBarMinHeight,
+                    FilterBarMaxHeight);
+                float topGap = Mathf.Max(0f, (availableSlot - barHeight) * 0.5f);
+                float barWidth = Mathf.Min(FilterBarPreferredWidth, width);
+                st.FilterBarRt.localPosition = new Vector3(bl.x, bl.y - topGap, 0f);
+                st.FilterBarRt.sizeDelta = new Vector2(barWidth, barHeight);
+                st.FilterBarRoot.transform.SetAsLastSibling();
+            }
+        }
+
+        private float ResolveFilterBarSlotHeight(RectTransform parentRt, float previewBottomY)
+        {
+            ButtonLegendBar legend = ButtonLegendBar.instance;
+            if (legend == null || legend.LegendBar == null || !legend.LegendBar.activeInHierarchy)
+                return FilterBarFallbackSlotHeight;
+
+            float bestTopY;
+            if (TryGetBottomBarTopY(legend.LegendBar.transform, parentRt, previewBottomY, out bestTopY))
+            {
+                float slot = previewBottomY - bestTopY;
+                if (slot >= FilterBarMinHeight && slot <= 180f)
+                    return slot;
+            }
+
+            return FilterBarFallbackSlotHeight;
+        }
+
+        private bool TryGetBottomBarTopY(Transform legendRoot, RectTransform parentRt, float previewBottomY, out float topY)
+        {
+            topY = 0f;
+            bool found = false;
+
+            var rootRt = legendRoot as RectTransform;
+            if (rootRt != null)
+            {
+                rootRt.GetWorldCorners(_legendCorners);
+                float candidateY = parentRt.InverseTransformPoint(_legendCorners[1]).y;
+                if (candidateY < previewBottomY - 4f)
+                {
+                    topY = candidateY;
+                    return true;
+                }
+            }
+
+            // LegendBar may be a full-screen wrapper; inspect active visual children to find the bar itself.
+            for (int i = 0; i < legendRoot.childCount; i++)
+            {
+                Transform child = legendRoot.GetChild(i);
+                if (child == null || !child.gameObject.activeInHierarchy)
+                    continue;
+                if (child.GetComponent<Graphic>() == null)
+                    continue;
+                var childRt = child as RectTransform;
+                if (childRt == null)
+                    continue;
+
+                childRt.GetWorldCorners(_legendCorners);
+                float candidateY = parentRt.InverseTransformPoint(_legendCorners[1]).y;
+                if (candidateY < previewBottomY - 4f && (!found || candidateY > topY))
+                {
+                    topY = candidateY;
+                    found = true;
+                }
+            }
+
+            return found;
         }
 
         private void RebuildOverlayList(HookState st, string levelKey)
         {
             LocalizationService loc = LocalizationService.Instance;
+            RefreshFilterButtons(st);
+
             List<ReplayProjectedItem> items = ReplayLibrary.Instance.GetSingleLevelItems(
-                levelKey, "All", ReplaySortMode.FastestTime);
+                levelKey, ReplayBrowseFilter.ResolveEffectiveTagFilter(), ReplayBrowseFilter.SortMode);
 
             // Clear old dynamic row objects (keep EmptyLabel).
             for (int i = st.ListContent.childCount - 1; i >= 0; i--)
@@ -454,6 +599,21 @@ namespace TwilightReplay
                 ReplayProjectedItem item = items[i];
                 int rank = item.IsValid ? ++validRank : 0;
                 AddOverlayRow(st.ListContent, item, rank);
+            }
+        }
+
+        private static void RefreshFilterButtons(HookState st)
+        {
+            if (st.TagFilterLabel != null && st.TagFilterLabel)
+            {
+                st.TagFilterLabel.text = ReplayBrowseFilter.FormatTagLabel();
+                UiUtil.EnsureFontForText(st.TagFilterLabel);
+            }
+
+            if (st.SortLabel != null && st.SortLabel)
+            {
+                st.SortLabel.text = ReplayBrowseFilter.FormatSortLabel();
+                UiUtil.EnsureFontForText(st.SortLabel);
             }
         }
 

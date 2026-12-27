@@ -1,11 +1,13 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using HSRTimer;
 using HumanAPI;
 using I2.Loc;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using Button = UnityEngine.UI.Button;
 
@@ -19,6 +21,12 @@ namespace TwilightReplay
     {
         private static TMP_FontAsset _cachedCjkFont;
         private static TMP_FontAsset _cachedUiFont;
+
+        // Unity 2017 TMP runs ConvertTextAlignmentEnumValues during Awake() if m_text is non-null
+        // and m_isAlignmentEnumConverted is false, which corrupts modern enum values (e.g. Left=513)
+        // to TopLeft on labels created under an inactive parent.
+        private static readonly FieldInfo TmpAlignmentConvertedField =
+            typeof(TMP_Text).GetField("m_isAlignmentEnumConverted", BindingFlags.Instance | BindingFlags.NonPublic);
 
         /// <summary>
         /// CJK sample characters used to pick the best in-game TMP font asset
@@ -278,6 +286,8 @@ namespace TwilightReplay
         {
             GameObject go = NewUiObject(name, parent);
             var tmp = go.AddComponent<TextMeshProUGUI>();
+            if (TmpAlignmentConvertedField != null)
+                TmpAlignmentConvertedField.SetValue(tmp, true);
             TMP_FontAsset font = FindUiFont();
             if (font != null)
                 tmp.font = font;
@@ -437,6 +447,7 @@ namespace TwilightReplay
             Navigation nav = btn.navigation;
             nav.mode = Navigation.Mode.None;
             btn.navigation = nav;
+            go.AddComponent<NonStickyButtonHandler>();
 
             label = CreateLabel("Label", go.transform, text, fontSize, Color.white, alignment, bold);
             Stretch(label.rectTransform, 8f, 2f, 8f, 2f);
@@ -486,16 +497,18 @@ namespace TwilightReplay
             colors.fadeDuration = fadeDuration;
             btn.colors = colors;
 
-            if (instant && btn.targetGraphic != null)
+            if (instant && btn.targetGraphic != null && btn.targetGraphic.isActiveAndEnabled)
                 btn.targetGraphic.CrossFadeColor(targetBg, 0f, true, true);
 
             if (label != null)
             {
-                if (instant)
+                if (instant || !label.isActiveAndEnabled)
                 {
-                    // Set vertex color directly so SetActive(false/true) never resets text to white.
+                    // Set vertex color directly so SetActive(false/true) never resets text to white,
+                    // and avoid TMP CrossFadeColor on inactive/unawakened labels (NRE in Unity 2017 TMP).
                     label.color = targetFg;
-                    label.CrossFadeColor(Color.white, 0f, true, true);
+                    if (label.isActiveAndEnabled)
+                        label.CrossFadeColor(Color.white, 0f, true, true);
                 }
                 else
                 {
@@ -696,6 +709,35 @@ namespace TwilightReplay
                 Mathf.Clamp01(c.g + amount),
                 Mathf.Clamp01(c.b + amount),
                 Mathf.Clamp01(c.a + (amount * 0.5f)));
+        }
+
+        /// <summary>
+        /// Prevents Unity 2017 uGUI buttons from remaining stuck in the Highlighted
+        /// state after mouse click (where EventSystem selection shares highlightedColor
+        /// and HFF's MenuSystem caches lastFocusedElement).
+        /// </summary>
+        private sealed class NonStickyButtonHandler : MonoBehaviour, IPointerUpHandler, IPointerExitHandler
+        {
+            public void OnPointerUp(PointerEventData eventData)
+            {
+                ClearSelection();
+            }
+
+            public void OnPointerExit(PointerEventData eventData)
+            {
+                ClearSelection();
+            }
+
+            private void ClearSelection()
+            {
+                MenuSystem ms = MenuSystem.instance;
+                if (ms != null && ms.activeMenu != null && ms.activeMenu.lastFocusedElement == gameObject)
+                    ms.activeMenu.lastFocusedElement = null;
+
+                EventSystem es = EventSystem.current;
+                if (es != null && es.currentSelectedGameObject == gameObject && !es.alreadySelecting)
+                    es.SetSelectedGameObject(null);
+            }
         }
     }
 }

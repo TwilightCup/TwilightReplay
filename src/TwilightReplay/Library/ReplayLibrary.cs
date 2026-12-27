@@ -155,15 +155,16 @@ namespace TwilightReplay
         }
 
         /// <summary>
-        /// Returns projected replay items for a category, optionally filtered by HSRTimer <c>categoryKey</c>.
+        /// Returns projected replay items for a category, optionally filtered by exact
+        /// HSRTimer <c>categoryKey</c> (<c>null</c> or empty disables tag filtering).
         /// </summary>
-        public List<ReplayProjectedItem> GetCategoryItems(ReplayBrowseCategory category, string tagFilter, ReplaySortMode sort)
+        public List<ReplayProjectedItem> GetCategoryItems(ReplayBrowseCategory category, string categoryKeyFilter, ReplaySortMode sort)
         {
             List<ReplayProjectedItem> source;
             if (!_byCategory.TryGetValue(category, out source))
                 return new List<ReplayProjectedItem>();
 
-            return FilterAndSort(source, tagFilter, sort);
+            return FilterAndSort(source, categoryKeyFilter, sort);
         }
 
         public int GetCategoryCount(ReplayBrowseCategory category)
@@ -173,9 +174,10 @@ namespace TwilightReplay
         }
 
         /// <summary>
-        /// Returns single-level replay items for the given <paramref name="levelKey"/>.
+        /// Returns single-level replay items for the given <paramref name="levelKey"/>,
+        /// optionally filtered by exact HSRTimer <c>categoryKey</c> (<c>null</c> or empty disables tag filtering).
         /// </summary>
-        public List<ReplayProjectedItem> GetSingleLevelItems(string levelKey, string tagFilter, ReplaySortMode sort)
+        public List<ReplayProjectedItem> GetSingleLevelItems(string levelKey, string categoryKeyFilter, ReplaySortMode sort)
         {
             if (string.IsNullOrEmpty(levelKey))
                 return new List<ReplayProjectedItem>();
@@ -184,7 +186,7 @@ namespace TwilightReplay
             if (!_byLevelKey.TryGetValue(levelKey, out source))
                 return new List<ReplayProjectedItem>();
 
-            return FilterAndSort(source, tagFilter, sort);
+            return FilterAndSort(source, categoryKeyFilter, sort);
         }
 
         /// <summary>
@@ -599,17 +601,20 @@ namespace TwilightReplay
             _byCategory[category] = new List<ReplayProjectedItem>();
         }
 
-        private static List<ReplayProjectedItem> FilterAndSort(List<ReplayProjectedItem> source, string tagFilter, ReplaySortMode sort)
+        private static List<ReplayProjectedItem> FilterAndSort(List<ReplayProjectedItem> source, string categoryKeyFilter, ReplaySortMode sort)
         {
-            bool filterByTag = !string.IsNullOrEmpty(tagFilter) &&
-                               !string.Equals(tagFilter, "All", StringComparison.OrdinalIgnoreCase);
+            bool filterByTag = !string.IsNullOrEmpty(categoryKeyFilter);
 
             var result = new List<ReplayProjectedItem>(source.Count);
             for (int i = 0; i < source.Count; i++)
             {
                 ReplayProjectedItem item = source[i];
-                if (filterByTag && !string.Equals(item.CategoryKey, tagFilter, StringComparison.OrdinalIgnoreCase))
-                    continue;
+                if (filterByTag)
+                {
+                    string itemCategoryKey = !string.IsNullOrEmpty(item.CategoryKey) ? item.CategoryKey : "Any";
+                    if (!string.Equals(itemCategoryKey, categoryKeyFilter, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                }
                 result.Add(item);
             }
 

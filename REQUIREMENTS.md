@@ -193,6 +193,7 @@ Because timing, validity, tag classification, and personal best (PB) tracking be
     - Overlays a semi-transparent, scrollable uGUI **Single-Level Replays Panel** directly over the large level preview area (`levelImage` for Campaign / EditorPicks / SubscribedWorkshop; `LevelDescriptionPanel` for LocalWorkshop), anchored cleanly (e.g., right/bottom portion of the preview card with a collapse/expand toggle if desired so the thumbnail stays readable).
     - Automatically refreshes whenever `boundLevel` changes (`BindLevel` / `SelectItem` / `Rebind`).
     - Displays local single-level replays mapped to that level, showing valid-only rank (`#N`, skipping invalid runs), player name, segment time, and Tag category (invalid runs highlighted); clicking an item launches single-level playback immediately.
+    - Places Tag filter and Sort mode buttons directly below the bottom-left edge of the preview area; their state stays synchronized with `ReplaysMenu` and filters/sorts the level-select replay list live.
     - Hidden automatically in multiplayer / lobby selection modes.
 - **R7.2 `LevelSelectMenu2` Top-Bar "Replays" Button**
   - Clones an existing native button into `LevelSelectMenu2.topPanel` (stripping `I2.Loc.Localize` components, guarding against duplicate injection across scene loads, following `TwilightCore` best practices).
@@ -205,7 +206,7 @@ Because timing, validity, tag classification, and personal best (PB) tracking be
       - Multi-Level categories: `Any%`, `Steam%`, `Dark%`, `Aztec%`, `Misc`, `Invalid` (showing item counts).
       - Single-Level section: list of levels that have local replays (using localized/display level names).
     - **Center/Right Column — Replay List & Details**:
-      - Filter bar: Tag category dropdown/cycle (`All` + all present `categoryKey`s) and Sort toggle (`Fastest Time` / `Newest Date`).
+      - Filter bar: Tag filter cycle (`All`, `Any`, `Selected` — where `All` shows all replays, `Any` shows untagged `"Any"` replays, and `Selected` filters by the currently enabled tag combination in `HSRTimer`, updating live when `HSRTimer` tags change) and Sort toggle (`Fastest Time` / `Newest Date`).
       - Scrollable replay list showing: valid-only rank (`#N`, blank header, skipping invalid runs), Player Name, formatted Time (endpoint cumulative time for prefix-included ML items; level segment time for IL items), Tag Category, and Date (invalid runs highlighted in the list and detailed in the action bar).
       - Detail/Action bar for the selected replay:
         - **Play** (single-level or multi-level depending on active view)

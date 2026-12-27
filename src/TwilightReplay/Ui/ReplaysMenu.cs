@@ -31,8 +31,6 @@ namespace TwilightReplay
         private bool _viewingSingleLevel;
         private ReplayBrowseCategory _activeCategory = ReplayBrowseCategory.AnyPercent;
         private string _activeLevelKey;
-        private string _tagFilter = "All";
-        private ReplaySortMode _sortMode = ReplaySortMode.FastestTime;
         private List<ReplayProjectedItem> _currentItems = new List<ReplayProjectedItem>();
         private int _selectedIndex = -1;
         private float _lastClickTime = -10f;
@@ -113,6 +111,13 @@ namespace TwilightReplay
             Unsubscribe();
         }
 
+        protected override void Update()
+        {
+            base.Update();
+            if (_built && _subscribed)
+                ReplayBrowseFilter.PollSelectedTags();
+        }
+
         public override void OnTansitionedIn()
         {
             base.OnTansitionedIn();
@@ -137,6 +142,7 @@ namespace TwilightReplay
                 return;
             _subscribed = true;
             ReplayLibrary.Instance.LibraryChanged += OnLibraryChanged;
+            ReplayBrowseFilter.Changed += OnFilterChanged;
         }
 
         private void Unsubscribe()
@@ -145,10 +151,20 @@ namespace TwilightReplay
                 return;
             _subscribed = false;
             ReplayLibrary.Instance.LibraryChanged -= OnLibraryChanged;
+            ReplayBrowseFilter.Changed -= OnFilterChanged;
         }
 
         private void OnLibraryChanged()
         {
+            if (!_built || !gameObject.activeInHierarchy)
+                return;
+            RebuildAll();
+        }
+
+        private void OnFilterChanged()
+        {
+            _selectedIndex = -1;
+            _confirmDeleteOpen = false;
             if (!_built || !gameObject.activeInHierarchy)
                 return;
             RebuildAll();
@@ -392,32 +408,16 @@ namespace TwilightReplay
 
         private void RefreshFilterButtons()
         {
-            string tagText = _tagFilter == "All" ? "All" : _tagFilter;
-            SetText(_tagFilterLabel, "Tag: " + tagText);
-            string sortText = _sortMode == ReplaySortMode.FastestTime ? "Fastest" : "Newest";
-            SetText(_sortLabel, "Sort: " + sortText);
+            SetText(_tagFilterLabel, ReplayBrowseFilter.FormatTagLabel());
+            SetText(_sortLabel, ReplayBrowseFilter.FormatSortLabel());
         }
 
         private void RebuildAll()
         {
-            ValidateTagFilter();
             RefreshFilterButtons();
             RebuildCategorySidebar();
             RebuildReplayList();
             UpdateActionBar();
-        }
-
-        private void ValidateTagFilter()
-        {
-            if (_tagFilter == "All")
-                return;
-            List<string> tags = ReplayLibrary.Instance.GetAvailableTagCategories();
-            for (int i = 0; i < tags.Count; i++)
-            {
-                if (string.Equals(tags[i], _tagFilter, StringComparison.OrdinalIgnoreCase))
-                    return;
-            }
-            _tagFilter = "All";
         }
 
         private void RebuildCategorySidebar()
@@ -539,10 +539,11 @@ namespace TwilightReplay
             _rows.Clear();
 
             ReplayLibrary lib = ReplayLibrary.Instance;
+            string effectiveTagFilter = ReplayBrowseFilter.ResolveEffectiveTagFilter();
 
             _currentItems = _viewingSingleLevel
-                ? lib.GetSingleLevelItems(_activeLevelKey, _tagFilter, _sortMode)
-                : lib.GetCategoryItems(_activeCategory, _tagFilter, _sortMode);
+                ? lib.GetSingleLevelItems(_activeLevelKey, effectiveTagFilter, ReplayBrowseFilter.SortMode)
+                : lib.GetCategoryItems(_activeCategory, effectiveTagFilter, ReplayBrowseFilter.SortMode);
 
             if (_currentItems.Count == 0)
             {
@@ -803,34 +804,12 @@ namespace TwilightReplay
 
         private void CycleTagFilter()
         {
-            var options = new List<string>();
-            options.Add("All");
-            options.AddRange(ReplayLibrary.Instance.GetAvailableTagCategories());
-
-            int idx = 0;
-            for (int i = 0; i < options.Count; i++)
-            {
-                if (string.Equals(options[i], _tagFilter, StringComparison.OrdinalIgnoreCase))
-                {
-                    idx = i;
-                    break;
-                }
-            }
-
-            _tagFilter = options[(idx + 1) % options.Count];
-            _selectedIndex = -1;
-            _confirmDeleteOpen = false;
-            RebuildAll();
+            ReplayBrowseFilter.CycleTagFilter();
         }
 
         private void ToggleSortMode()
         {
-            _sortMode = _sortMode == ReplaySortMode.FastestTime
-                ? ReplaySortMode.NewestDate
-                : ReplaySortMode.FastestTime;
-            _selectedIndex = -1;
-            _confirmDeleteOpen = false;
-            RebuildAll();
+            ReplayBrowseFilter.ToggleSortMode();
         }
 
         private ReplayProjectedItem GetSelectedItem()

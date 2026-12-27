@@ -26,6 +26,16 @@ namespace TwilightReplay
     }
 
     /// <summary>
+    /// Tag filter options available in the Replays menu and level-select overlay.
+    /// </summary>
+    public enum ReplayTagFilterMode
+    {
+        All,
+        Any,
+        Selected
+    }
+
+    /// <summary>
     /// Indexed on-disk .twr replay file entry holding only its fast-loaded manifest.
     /// </summary>
     public sealed class ReplayFileEntry
