@@ -632,7 +632,10 @@ namespace TwilightReplay
                 {
                     Human human = Human.Localplayer;
                     if (human != null)
+                    {
                         human.disableInput = false;
+                        RagdollPoseUtil.ApplyUnderwaterState(human, 0);
+                    }
 
                     // Immediately restore isMaster=true on persistent NetPlayer scopes.
                     SyncScopeMasterStates();
@@ -964,29 +967,37 @@ namespace TwilightReplay
 
         /// <summary>
         /// Called from Harmony prefix on <c>ReplayRecorder.Play</c> for each active <see cref="NetScope"/>.
-        /// Matches <c>NetPlayer</c> by type rather than raw <c>netId</c> (Appendix C.2).
+        /// Matches <c>NetPlayer</c> by type rather than raw <c>netId</c> (Appendix C.2) to replay
+        /// player events while unified Pose + UnderwaterState drives player transforms and audio.
         /// </summary>
         public void OnPlayScope(NetScope scope)
         {
             if (!IsPlaying || _loadingSegment || scope == null || scope.exitingLevel)
                 return;
 
-            NetFrames frames = FindFramesForScope(scope);
-            if (frames == null)
-                return;
-
             bool debug = ReplayLog.IsDebugEnabled;
             long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
 
-            bool isPlayer = scope is NetPlayer;
-            if (isPlayer)
-                _playerScopeMatchedThisTick = true;
-
-            scope.RenderState(frames, _localFrameInt, _localFrameFrac);
-
-            if (!_isPaused && !_exitConfirmOpen && !_forceApplyStateNextTick && _localFrameInt > _lastPlayedFrameInt)
+            if (scope is NetPlayer)
             {
-                scope.PlaybackEvents(frames, _lastPlayedFrameInt, _localFrameInt);
+                _playerScopeMatchedThisTick = true;
+                if (_playerFrames != null && !_isPaused && !_exitConfirmOpen && !_forceApplyStateNextTick && _localFrameInt > _lastPlayedFrameInt)
+                {
+                    scope.PlaybackEvents(_playerFrames, _lastPlayedFrameInt, _localFrameInt);
+                }
+            }
+            else
+            {
+                NetFrames frames;
+                if (!_sceneFrames.TryGetValue(scope.netId, out frames) || frames == null)
+                    return;
+
+                scope.RenderState(frames, _localFrameInt, _localFrameFrac);
+
+                if (!_isPaused && !_exitConfirmOpen && !_forceApplyStateNextTick && _localFrameInt > _lastPlayedFrameInt)
+                {
+                    scope.PlaybackEvents(frames, _lastPlayedFrameInt, _localFrameInt);
+                }
             }
 
             if (debug)
@@ -1060,7 +1071,8 @@ namespace TwilightReplay
             Human human = Human.Localplayer;
             if (human != null)
             {
-                RagdollPoseUtil.ApplyPose(human, f0.Pose, f1.Pose, _localFrameFrac, !_playerScopeMatchedThisTick);
+                RagdollPoseUtil.ApplyPose(human, f0.Pose, f1.Pose, _localFrameFrac, true);
+                RagdollPoseUtil.ApplyUnderwaterState(human, _localFrameFrac < 0.5f ? f0.UnderwaterState : f1.UnderwaterState);
 
                 if (!_cameraController.IsAttached && human.player != null && human.player.cameraController != null)
                     _cameraController.Attach(human.player.cameraController);
@@ -1210,54 +1222,82 @@ namespace TwilightReplay
             _playerFrames = new NetFrames();
             _sceneFrames.Clear();
 
-            if (payload == null || payload.Frames == null)
+            if (payload == null)
                 return 0;
 
             int streamCount = 0;
-            for (int f = 0; f < payload.Frames.Count; f++)
-            {
-                ReplayFrame frame = payload.Frames[f];
-                if (frame == null || frame.Scopes == null)
-                    continue;
 
-                for (int s = 0; s < frame.Scopes.Count; s++)
+            if (payload.ScopeTracks != null)
+            {
+                for (int t = 0; t < payload.ScopeTracks.Count; t++)
                 {
-                    ScopeFrameData sc = frame.Scopes[s];
-                    if (sc == null)
+                    ScopeStateTrack track = payload.ScopeTracks[t];
+                    if (track == null || track.Kind == ScopeKind.Player || track.Runs == null || track.Runs.Count == 0)
                         continue;
 
                     NetFrames target;
-                    if (sc.Kind == ScopeKind.Player)
+                    if (!_sceneFrames.TryGetValue(track.OriginalNetId, out target))
+                    {
+                        target = new NetFrames();
+                        _sceneFrames[track.OriginalNetId] = target;
+                    }
+
+                    for (int r = 0; r < track.Runs.Count; r++)
+                    {
+                        ScopeStateRun run = track.Runs[r];
+                        if (run == null || run.StateBitLength <= 0 || run.StateBytes == null || run.StateBytes.Length == 0)
+                            continue;
+
+                        NetStream stateStream = NetStream.AllocStream(run.StateBytes, -1, 0, false, false);
+                        target.PushState(run.StartFrame, stateStream);
+                        streamCount++;
+
+                        if (run.HoldFrames > 0)
+                        {
+                            target.PushState(run.StartFrame + run.HoldFrames, stateStream.AddRef());
+                        }
+                    }
+                }
+            }
+
+            if (payload.EventTracks != null)
+            {
+                for (int t = 0; t < payload.EventTracks.Count; t++)
+                {
+                    ScopeEventTrack track = payload.EventTracks[t];
+                    if (track == null || track.Events == null || track.Events.Count == 0)
+                        continue;
+
+                    NetFrames target;
+                    if (track.Kind == ScopeKind.Player)
                     {
                         target = _playerFrames;
                     }
                     else
                     {
-                        if (!_sceneFrames.TryGetValue(sc.OriginalNetId, out target))
+                        if (!_sceneFrames.TryGetValue(track.OriginalNetId, out target))
                         {
                             target = new NetFrames();
-                            _sceneFrames[sc.OriginalNetId] = target;
+                            _sceneFrames[track.OriginalNetId] = target;
                         }
                     }
 
-                    if (sc.StateBitLength > 0 && sc.StateBytes != null && sc.StateBytes.Length > 0)
+                    for (int e = 0; e < track.Events.Count; e++)
                     {
-                        NetStream stateStream = NetStream.AllocStream(sc.StateBytes, -1, 0, false, false);
-                        target.PushState(f, stateStream);
-                        streamCount++;
-                    }
+                        ScopeEventRecord ev = track.Events[e];
+                        if (ev == null || ev.EventBitLength <= 0 || ev.EventBytes == null || ev.EventBytes.Length == 0)
+                            continue;
 
-                    if (sc.EventBitLength > 0 && sc.EventBytes != null && sc.EventBytes.Length > 0)
-                    {
-                        NetStream eventStream = NetStream.AllocStream(sc.EventBytes, -1, 0, false, false);
-                        target.PushEvents(f, eventStream);
+                        NetStream eventStream = NetStream.AllocStream(ev.EventBytes, -1, 0, false, false);
+                        target.PushEvents(ev.FrameIndex, eventStream);
                         streamCount++;
                     }
                 }
-
-                // Underlying byte arrays are now owned by NetStream; release wrapper list immediately.
-                frame.Scopes = null;
             }
+
+            // Underlying byte arrays are now owned by NetStream; release track wrappers immediately.
+            payload.ScopeTracks = null;
+            payload.EventTracks = null;
             return streamCount;
         }
 
@@ -1354,18 +1394,6 @@ namespace TwilightReplay
             }
         }
 
-        private NetFrames FindFramesForScope(NetScope scope)
-        {
-            if (scope is NetPlayer)
-                return _playerFrames;
-
-            NetFrames frames;
-            if (_sceneFrames.TryGetValue(scope.netId, out frames))
-                return frames;
-
-            return null;
-        }
-
         private static void SyncScopeMasterStates()
         {
             if (NetScope.all == null || NetGame.isServer || ReplayRecorder.isRecording)
@@ -1383,20 +1411,38 @@ namespace TwilightReplay
         private void ForceRenderAllScopesImmediate()
         {
             _playerScopeMatchedThisTick = false;
-            if (NetScope.all == null)
-                return;
-
-            for (int i = 0; i < NetScope.all.Count; i++)
+            if (NetScope.all != null)
             {
-                NetScope scope = NetScope.all[i];
-                if (scope == null || scope.exitingLevel)
-                    continue;
-                NetFrames frames = FindFramesForScope(scope);
-                if (frames == null)
-                    continue;
-                if (scope is NetPlayer)
-                    _playerScopeMatchedThisTick = true;
-                scope.RenderState(frames, _localFrameInt, _localFrameFrac);
+                for (int i = 0; i < NetScope.all.Count; i++)
+                {
+                    NetScope scope = NetScope.all[i];
+                    if (scope == null || scope.exitingLevel)
+                        continue;
+                    if (scope is NetPlayer)
+                    {
+                        _playerScopeMatchedThisTick = true;
+                        continue;
+                    }
+                    NetFrames frames;
+                    if (!_sceneFrames.TryGetValue(scope.netId, out frames) || frames == null)
+                        continue;
+                    scope.RenderState(frames, _localFrameInt, _localFrameFrac);
+                }
+            }
+
+            if (_activePayload != null && _activePayload.Frames != null && _activePayload.Frames.Count > 0)
+            {
+                Human human = Human.Localplayer;
+                if (human != null)
+                {
+                    int maxIdx = Math.Max(0, GetEffectiveFrameCount() - 1);
+                    int idx0 = Mathf.Clamp(_localFrameInt, 0, maxIdx);
+                    int idx1 = Mathf.Clamp(idx0 + 1, 0, maxIdx);
+                    ReplayFrame f0 = _activePayload.Frames[idx0];
+                    ReplayFrame f1 = _activePayload.Frames[idx1];
+                    RagdollPoseUtil.ApplyPose(human, f0.Pose, f1.Pose, _localFrameFrac, true);
+                    RagdollPoseUtil.ApplyUnderwaterState(human, _localFrameFrac < 0.5f ? f0.UnderwaterState : f1.UnderwaterState);
+                }
             }
         }
 

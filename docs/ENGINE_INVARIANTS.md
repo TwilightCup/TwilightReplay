@@ -17,9 +17,10 @@ Part of the [TwilightReplay Specification](README.md). Covers **Appendix C**.
   (`KeypadMultiply`, `Space`, arrows) and `ReplayUI` never interfere.
 - **C.2 `NetPlayer.netId` Non-Determinism**: `NetPlayer.netId` increments
   across Customization/MP visits (`8, 9, 10...`) and can collide with dynamic
-  `ShatterBase` shard scopes. All `.twr` scope frames classify `NetPlayer` as
+  `ShatterBase` shard scopes. All `.twr` event tracks classify `NetPlayer` as
   `ScopeKind.Player` and match it by type (`scope is NetPlayer`) on playback
-  rather than raw `netId`.
+  rather than raw `netId` (while player transforms and underwater state are
+  driven directly by the unified 17-segment pose track).
 - **C.3 Level Reload Skipping**: `Game.LoadLevel` skips reloading if
   `currentLevelNumber == (int)levelNumber`, and `LaunchCustomLevel` always
   passes `0`. Before launching any replay level, `TwilightReplay` resets

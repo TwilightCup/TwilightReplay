@@ -38,10 +38,10 @@ Part of the [TwilightReplay Specification](README.md). Covers **R3**.
       that exact physics tick (`PlayableFrameCount`).
     - Because the player character continues falling through the sky while the
       next level loads (`Game.PassLevel` -> `Game.LoadLevel`), the recorder
-      MUST continue capturing transition frames (`NetPlayer` scope + 17-segment
-      player pose + runner camera + player inputs) into the completed segment's
-      `TransitionFrames` list until the next level's `SegmentStarted` fires (or
-      the session ends).
+      MUST continue capturing transition frames (17-segment player pose +
+      2-bit `underwaterState` + `NetPlayer` events + runner camera + player
+      inputs) into the completed segment until the next level's
+      `SegmentStarted` fires (or the session ends).
     - `Game.Fall` MUST NOT be aborted by `ReplayRecorder.isRecording == true`
       ([Appendix C.1](ENGINE_INVARIANTS.md)).
   - **Level Completion (Final Campaign Level / Standalone EditorPick /

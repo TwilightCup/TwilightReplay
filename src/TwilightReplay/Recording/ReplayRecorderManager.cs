@@ -38,6 +38,8 @@ namespace TwilightReplay
             public SegmentStartInfo StartInfo;
             public SegmentManifest Manifest;
             public SegmentPayload Payload;
+            public readonly Dictionary<ulong, ScopeStateTrack> StateTrackMap = new Dictionary<ulong, ScopeStateTrack>();
+            public readonly Dictionary<ulong, ScopeEventTrack> EventTrackMap = new Dictionary<ulong, ScopeEventTrack>();
             public bool IsMansionRunStart;
             public bool PbIsMansionRun;
             public int MansionPrefixEndLevel = -1;
@@ -50,7 +52,8 @@ namespace TwilightReplay
         private ActiveSegmentBuffer _activeSegment;
         private ActiveSegmentBuffer _lastCompletedSegment;
         private readonly List<ActiveSegmentBuffer> _completedSegments = new List<ActiveSegmentBuffer>();
-        private ReplayFrame _pendingFrame;
+        private ActiveSegmentBuffer _pendingTarget;
+        private int _pendingFrameIndex = -1;
         private bool _pendingFrameIsTransition;
         private bool _subscribed;
 
@@ -201,7 +204,8 @@ namespace TwilightReplay
                 else
                 {
                     _activeSegment = null;
-                    _pendingFrame = null;
+                    _pendingTarget = null;
+                    _pendingFrameIndex = -1;
                 }
                 return;
             }
@@ -228,7 +232,8 @@ namespace TwilightReplay
                 Payload = new SegmentPayload(),
                 IsMansionRunStart = info.IsMansionRunStart
             };
-            _pendingFrame = null;
+            _pendingTarget = null;
+            _pendingFrameIndex = -1;
             _pendingFrameIsTransition = false;
             ResetPerfWindow(true);
 
@@ -259,7 +264,8 @@ namespace TwilightReplay
 
                 // Discard unfinished active segment cleanly.
                 _activeSegment = null;
-                _pendingFrame = null;
+                _pendingTarget = null;
+                _pendingFrameIndex = -1;
                 _pendingFrameIsTransition = false;
                 ResetPerfWindow(true);
                 return;
@@ -304,7 +310,8 @@ namespace TwilightReplay
             _completedSegments.Add(seg);
             _lastCompletedSegment = seg;
             _activeSegment = null;
-            _pendingFrame = null;
+            _pendingTarget = null;
+            _pendingFrameIndex = -1;
             _pendingFrameIsTransition = false;
         }
 
@@ -315,7 +322,8 @@ namespace TwilightReplay
 
             // Discard unfinished active segment, stop transition capture, evaluate completed segments.
             _activeSegment = null;
-            _pendingFrame = null;
+            _pendingTarget = null;
+            _pendingFrameIndex = -1;
             SealTransitionCapture();
             FinalizeAndEvaluateSavePolicy();
         }
@@ -327,7 +335,8 @@ namespace TwilightReplay
 
             // Discard unfinished active segment, stop transition capture, evaluate completed segments.
             _activeSegment = null;
-            _pendingFrame = null;
+            _pendingTarget = null;
+            _pendingFrameIndex = -1;
             SealTransitionCapture();
             FinalizeAndEvaluateSavePolicy();
         }
@@ -338,7 +347,8 @@ namespace TwilightReplay
         /// </summary>
         public void OnPostSimulateBegin()
         {
-            _pendingFrame = null;
+            _pendingTarget = null;
+            _pendingFrameIndex = -1;
 
             if (!PassesRecordingGate())
                 return;
@@ -383,9 +393,9 @@ namespace TwilightReplay
             {
                 FrameIndex = target.Payload.Frames.Count,
                 Pose = RagdollPoseUtil.CapturePose(human),
+                UnderwaterState = RagdollPoseUtil.CaptureUnderwaterState(human),
                 Camera = CaptureCamera(human),
-                Input = InputCaptureUtil.CaptureInput(human),
-                Scopes = new List<ScopeFrameData>(8)
+                Input = InputCaptureUtil.CaptureInput(human)
             };
 
             target.Payload.Frames.Add(frame);
@@ -400,7 +410,8 @@ namespace TwilightReplay
                 target.Manifest.playableFrameCount = target.Payload.PlayableFrameCount;
             }
 
-            _pendingFrame = frame;
+            _pendingTarget = target;
+            _pendingFrameIndex = frame.FrameIndex;
             _pendingFrameIsTransition = isTransition;
 
             if (debug)
@@ -421,44 +432,98 @@ namespace TwilightReplay
         /// <summary>
         /// Called from Harmony prefix on <c>ReplayRecorder.SubmitFrame</c> for each
         /// <see cref="NetScope"/> collected during the current physics step.
-        /// Copies raw bytes immediately because <c>NetStream</c> instances are pooled.
+        /// Deduplicates unchanged Scene/Dynamic states into run-length tracks and omits
+        /// redundant <c>NetPlayer</c> state streams (Pose + UnderwaterState replaces them).
         /// </summary>
         public void OnScopeCollected(NetScope scope, NetStream full, NetStream events)
         {
-            if (_pendingFrame == null || scope == null || !IsRecordingActive)
+            if (_pendingTarget == null || _pendingFrameIndex < 0 || scope == null || !IsRecordingActive)
                 return;
 
             ScopeKind kind = ClassifyScope(scope);
 
-            // During inter-level transition capture, keep only NetPlayer scope data to stay lightweight.
+            // During inter-level transition capture, keep only NetPlayer events to stay lightweight.
             if (_pendingFrameIsTransition && kind != ScopeKind.Player)
                 return;
 
             bool debug = ReplayLog.IsDebugEnabled;
             long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
 
-            var sc = new ScopeFrameData
-            {
-                Kind = kind,
-                OriginalNetId = scope.netId
-            };
-
+            uint netId = scope.netId;
+            ulong mapKey = ((ulong)(byte)kind << 32) | netId;
             int copiedBytes = 0;
-            if (full != null && full.position > 0)
+
+            // State stream: Scene and Dynamic only (Player transforms use Pose + UnderwaterState).
+            if (kind != ScopeKind.Player && full != null && full.position > 0)
             {
-                sc.StateBitLength = full.position;
-                sc.StateBytes = full.ToArray();
-                copiedBytes += sc.StateBytes.Length;
+                ScopeStateTrack stateTrack;
+                if (!_pendingTarget.StateTrackMap.TryGetValue(mapKey, out stateTrack))
+                {
+                    stateTrack = new ScopeStateTrack
+                    {
+                        Kind = kind,
+                        OriginalNetId = netId
+                    };
+                    _pendingTarget.StateTrackMap[mapKey] = stateTrack;
+                    _pendingTarget.Payload.ScopeTracks.Add(stateTrack);
+                }
+
+                int usedBytes = full.UseBuffedSize();
+                byte[] srcBuf = full.GetOriginalBuffer();
+                List<ScopeStateRun> runs = stateTrack.Runs;
+                ScopeStateRun lastRun = runs.Count > 0 ? runs[runs.Count - 1] : null;
+
+                if (lastRun != null &&
+                    lastRun.StartFrame + lastRun.HoldFrames + 1 == _pendingFrameIndex &&
+                    lastRun.StateBitLength == full.position &&
+                    BytesEqual(srcBuf, usedBytes, full.position, lastRun.StateBytes))
+                {
+                    lastRun.HoldFrames++;
+                }
+                else
+                {
+                    byte[] copy = full.ToArray();
+                    byte lastMask = GetLastByteMask(full.position);
+                    if (copy.Length > 0 && lastMask != 0xFF)
+                        copy[copy.Length - 1] &= lastMask;
+                    runs.Add(new ScopeStateRun
+                    {
+                        StartFrame = _pendingFrameIndex,
+                        HoldFrames = 0,
+                        StateBitLength = full.position,
+                        StateBytes = copy
+                    });
+                    copiedBytes += copy.Length;
+                }
             }
 
+            // Event stream: all ScopeKinds (Player, Scene, Dynamic).
             if (events != null && events.position > 0)
             {
-                sc.EventBitLength = events.position;
-                sc.EventBytes = events.ToArray();
-                copiedBytes += sc.EventBytes.Length;
-            }
+                ScopeEventTrack eventTrack;
+                if (!_pendingTarget.EventTrackMap.TryGetValue(mapKey, out eventTrack))
+                {
+                    eventTrack = new ScopeEventTrack
+                    {
+                        Kind = kind,
+                        OriginalNetId = netId
+                    };
+                    _pendingTarget.EventTrackMap[mapKey] = eventTrack;
+                    _pendingTarget.Payload.EventTracks.Add(eventTrack);
+                }
 
-            _pendingFrame.Scopes.Add(sc);
+                byte[] copy = events.ToArray();
+                byte lastMask = GetLastByteMask(events.position);
+                if (copy.Length > 0 && lastMask != 0xFF)
+                    copy[copy.Length - 1] &= lastMask;
+                eventTrack.Events.Add(new ScopeEventRecord
+                {
+                    FrameIndex = _pendingFrameIndex,
+                    EventBitLength = events.position,
+                    EventBytes = copy
+                });
+                copiedBytes += copy.Length;
+            }
 
             if (debug)
             {
@@ -467,6 +532,30 @@ namespace TwilightReplay
                 _perfScopeBytesWindow += copiedBytes;
                 _perfSegmentScopeBytes += copiedBytes;
             }
+        }
+
+        private static byte GetLastByteMask(int bitLength)
+        {
+            int rem = bitLength & 7;
+            return rem == 0 ? (byte)0xFF : (byte)(0xFF << (8 - rem));
+        }
+
+        private static bool BytesEqual(byte[] src, int usedBytes, int bitLength, byte[] existing)
+        {
+            if (src == null || existing == null || existing.Length != usedBytes)
+                return false;
+            if (usedBytes == 0)
+                return true;
+
+            int lastIdx = usedBytes - 1;
+            for (int i = 0; i < lastIdx; i++)
+            {
+                if (src[i] != existing[i])
+                    return false;
+            }
+
+            byte lastMask = GetLastByteMask(bitLength);
+            return (src[lastIdx] & lastMask) == (existing[lastIdx] & lastMask);
         }
 
         /// <summary>
@@ -603,12 +692,7 @@ namespace TwilightReplay
                 // Trim trailing transition frames from the final saved segment (R3.3).
                 if (i == count - 1 && payload.TransitionFrameCount > 0)
                 {
-                    int keepCount = payload.PlayableFrameCount;
-                    if (keepCount < 0) keepCount = 0;
-                    if (keepCount < payload.Frames.Count)
-                        payload.Frames.RemoveRange(keepCount, payload.Frames.Count - keepCount);
-                    payload.TransitionFrameCount = 0;
-                    payload.PlayableFrameCount = payload.Frames.Count;
+                    payload.TrimToFrameCount(payload.PlayableFrameCount);
                 }
 
                 m.playableFrameCount = payload.PlayableFrameCount;
@@ -703,7 +787,8 @@ namespace TwilightReplay
             _activeSegment = null;
             _lastCompletedSegment = null;
             _completedSegments.Clear();
-            _pendingFrame = null;
+            _pendingTarget = null;
+            _pendingFrameIndex = -1;
             _pendingFrameIsTransition = false;
             ResetPerfWindow(true);
         }

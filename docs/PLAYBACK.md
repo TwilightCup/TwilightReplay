@@ -37,11 +37,13 @@ Part of the [TwilightReplay Specification](README.md). Covers **R6**.
     during `NetGamePre.LateUpdate` (`PreLateUpdate`) using
     `Time.unscaledDeltaTime * playbackSpeed / fixedDeltaTime`.
   - Applies interpolated `NetScope.RenderState(frames, frameInt, frameFrac)`
-    for every matched scope (`ScopeKind.Player` matched to `NetPlayer`;
-    `Scene`/`Dynamic` matched by `netId`), invokes `NetScope.PlaybackEvents`
-    when advancing forward across frames, and applies interpolated 17-segment
-    player ragdoll transforms (ensuring the 4 non-`NetBody` hands/feet match
-    accurately).
+    and `NetScope.PlaybackEvents` for every matched `Scene`/`Dynamic` scope
+    (matched by `netId`, with run-length state plateaus pushed using
+    refcounted `NetStream` endpoints). For `NetPlayer` (`ScopeKind.Player`,
+    matched by `scope is NetPlayer`), replays only `NetScope.PlaybackEvents`
+    while driving all 17 player ragdoll segment transforms directly from the
+    unified pose track (`fullOverride = true`) and restoring underwater audio
+    via `HumanHead.ApplyUnderwaterState` (resetting to `0` on non-reset stop).
 - **R6.3 Transport Controls**
   - **Play / Pause** toggle (button + hotkey, default `Space`).
   - **Scrubbable timeline slider** spanning the entire playback session (global

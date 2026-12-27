@@ -33,23 +33,36 @@ Part of the [TwilightReplay Specification](README.md). Covers **R4** and
     `playableFrameCount`, `transitionFrameCount`, `payloadOffset`,
     `payloadCompressedLength`.
 - **R4.3 Per-Frame Data Captured**
-  - **Scene & Physics Objects (`NetScope` streams)**: every active
-    `NetScope`'s bit-packed full-state `NetStream` (`UseBuffedSize()` bytes +
-    exact bit length `position`) and optional `eventStream`, tagged with
-    `ScopeKind` (`Player = 1`, `Scene = 2`, `Dynamic = 3`) and `originalNetId`
-    so `NetPlayer` never collides with dynamic `ShatterBase` scopes across
-    sessions ([Appendix C.2](ENGINE_INVARIANTS.md)).
-  - **Dedicated 17-Segment Player Ragdoll Pose Track**: world position
-    (`Vector3`) and rotation (`Quaternion`) of all 17 `Ragdoll` segments
-    (`partBall`, `partHips`, `partWaist`, `partChest`, `partHead`,
+  - **Scene & Physics Objects (`NetScope` columnar tracks)**: every active
+    `Scene` and `Dynamic` `NetScope`'s bit-packed full-state `NetStream`
+    (`UseBuffedSize()` bytes + exact bit length `position`) is run-length
+    deduplicated live across consecutive identical frames into
+    `ScopeStateTrack` runs (`[startFrame .. startFrame + holdFrames]`), and
+    optional `eventStream` entries are recorded in `ScopeEventTrack` across
+    all kinds (`Player = 1`, `Scene = 2`, `Dynamic = 3`) tagged with
+    `originalNetId` so `NetPlayer` never collides with dynamic `ShatterBase`
+    scopes across sessions ([Appendix C.2](ENGINE_INVARIANTS.md)). The
+    redundant `NetPlayer` `NetBody` full-state stream is omitted because the
+    unified 17-segment pose track plus 2-bit `underwaterState` replaces it.
+  - **Dedicated 17-Segment Player Ragdoll Pose Track + `underwaterState`**:
+    world position (`Vector3`) and rotation (`Quaternion`) of all 17 `Ragdoll`
+    segments (`partBall`, `partHips`, `partWaist`, `partChest`, `partHead`,
     `partLeftArm`, `partLeftForearm`, `partLeftHand`, `partRightArm`,
     `partRightForearm`, `partRightHand`, `partLeftThigh`, `partLeftLeg`,
-    `partLeftFoot`, `partRightThigh`, `partRightLeg`, `partRightFoot`). Serves
-    both to reproduce the 4 non-networked hand/foot segments accurately during
-    full-scene playback and as the forward-compatible data track for Phase 2
-    Ghost Mode.
+    `partLeftFoot`, `partRightThigh`, `partRightLeg`, `partRightFoot`) plus
+    the 2-bit `HumanHead.underwaterState` (`0` = above water, `1` = underwater,
+    `2` = drowned). Drives player transforms and underwater audio directly
+    during full-scene playback (including the 4 non-networked hands/feet) and
+    serves as the forward-compatible data track for Phase 2 Ghost Mode.
+    Stored with precision-bounded skeletal predictive encoding (root/ball at
+    1.0 mm, child local residuals at 2.0 mm, rotations via 2nd-order angular
+    prediction + Log-Map at 0.05 deg step).
   - **Runner Camera Track**: world `position`, world `rotation`, `fieldOfView`,
-    `CameraMode`, and `offset` captured from `CameraController3`.
+    `CameraMode`, and `offset` captured from `CameraController3`. Stored with
+    precision-bounded 2nd-order predictive encoding (1.0 mm position, 0.01 deg
+    rotation using 2-DOF pitch/yaw when roll-free and away from gimbal lock or
+    3-DOF Log-Map fallback, 0.01 deg FOV; `offset` recomputed on decode from
+    camera-to-head distance).
   - **Player Input Track**:
     - Semantic controls: `walkForward`, `walkRight`, `cameraPitch`,
       `cameraYaw`, `leftExtend`, `rightExtend`, bitmask of actions (`Jump`,
@@ -57,7 +70,10 @@ Part of the [TwilightReplay Specification](README.md). Covers **R4** and
       `MoveBack`, `MoveLeft`, `MoveRight`), plus raw mouse delta
       (`mouseDeltaX`, `mouseDeltaY` in GUI pixels matching
       `TwilightInputOverlay.MouseCursorOverlay`).
-    - Used to drive `TwilightInputOverlay` during playback and preserved
+    - Stored with precision-bounded columnar delta encoding (axes quantized by
+      `127`, angles by `100` with `cameraYaw` encoded as a residual against
+      reconstructed camera yaw, XOR-delta `actionBits`, mouse deltas quantized by
+      `10`). Used to drive `TwilightInputOverlay` during playback and preserved
       cleanly in the file for offline analysis.
 - **R4.4 Fast-Index Binary Container Layout**
   - See **Appendix A** below for the exact byte layout.
@@ -92,28 +108,82 @@ All integers are **little-endian**. Strings use UTF-8.
 3. **Per-Segment Compressed Payload Blobs (1 per segment, contiguous after
    manifest)**
    - Each blob is a standard GZip stream (`System.IO.Compression.GZipStream`)
-     decompressing to a binary `SegmentPayload`:
+     decompressing to a columnar predictive binary `SegmentPayload`
+     (`TwrPayloadCodec`). All signed channels use ZigZag64 + unsigned LEB128
+     VarInt64; presence masks use `byte mode` (`0 = None`, `1 = AllPresent`,
+     `2 = LSB-first bitmask[ceil(totalFrameCount / 8)]`). All vector and
+     quaternion math uses pure C# `double` arithmetic for bit-exact
+     encoder/decoder parity.
+   - **Payload Header**:
+     - `uint32 payloadMagic`: `0x53505754` (ASCII `"TWPS"`, little-endian)
      - `int32 playableFrameCount`
      - `int32 transitionFrameCount`
-     - `int32 totalFrameCount` (`playableFrameCount + transitionFrameCount`)
-     - Repeated `totalFrameCount` times (`ReplayFrame`):
-       - `int32 frameIndex`
-       - **Player Ragdoll Pose** (17 segments): `byte hasPose`; if `1`, 17x
-         `(float px, py, pz, float rx, ry, rz, rw)`.
-       - **Runner Camera**: `byte hasCamera`; if `1`,
-         `(float px, py, pz, float rx, ry, rz, rw, float fov, byte cameraMode,
-         float offset)`.
-       - **Player Input**: `byte hasInput`; if `1`,
-         `(float walkForward, float walkRight, float cameraPitch, float
-         cameraYaw, float leftExtend, float rightExtend, uint16 actionBits,
-         float mouseDeltaX, float mouseDeltaY)`.
-       - **NetScope Frames**: `uint16 scopeCount`; repeated `scopeCount` times:
-         - `byte scopeKind` (`1 = Player`, `2 = Scene`, `3 = Dynamic`)
-         - `uint32 originalNetId`
-         - `int32 stateBitLength` (`0` if no state stream); if `> 0`,
-           `int32 stateByteLength` + `byte[stateByteLength]`
-         - `int32 eventBitLength` (`0` if no event stream); if `> 0`,
-           `int32 eventByteLength` + `byte[eventByteLength]`
+     - `int32 totalFrameCount`
+   - **Section 1 — Player Pose + `underwaterState`**:
+     - Presence mask for valid 17-segment poses. If `presentPoseCount > 0`:
+       - `float rootPosScale` (`1000`), `float childPosScale` (`500`),
+         `float rotStepDeg` (`0.05`), `byte poseFlags` (`0`).
+       - `15 * 3` `float32` mean local rest offsets for child segments `2..16`
+         (written in segment index order `2..16`).
+       - 51 SoA position channels (ZigZag64-VarInt64, serialized in segment
+         index order `0..16`, `x, y, z` per segment): Hips (`1`) world 2nd-order
+         delta (`rootPosScale`), Ball (`0`) Hips-local 2nd-order delta
+         (`rootPosScale`), segments `2..16` parent-local residual from rest
+         offset (0th-order, `childPosScale`), closed-loop against reconstructed
+         parent poses in topological order (`1` Hips root -> `0` Ball,
+         `2..16` children).
+       - 51 SoA rotation channels (ZigZag64-VarInt64, serialized in segment
+         index order `0..16`, `x, y, z` per segment): world-space 2nd-order
+         angular-velocity prediction + Log-Map quantized by `rotStepDeg`,
+         closed-loop via Exp-Map.
+     - `byte hasUnderwater` (`0` or `1`); if `1`, `byte[totalFrameCount]`
+       clamped to `0..2`.
+   - **Section 2 — Runner Camera**:
+     - Presence mask. If `presentCamCount > 0`:
+       - `byte camRotMode` (`0 = 2-DOF pitch/yaw`, `1 = 3-DOF Log-Map` when
+         any frame has `|pitch| > 89°` or roll error `> 0.05°`),
+         `float camPosScale` (`1000`), `float camAngleScale` (`100`),
+         `float camFovScale` (`100`).
+       - 3 position channels (2nd-order delta, closed-loop).
+       - 2 rotation channels (`pitch`, unwrapped `yaw`, 2nd-order delta) if
+         `camRotMode == 0`, or 3 Log-Map channels (`rotStepDeg = 1/camAngleScale`)
+         if `camRotMode == 1`.
+       - 1 FOV channel (2nd-order delta).
+       - `byte[presentCamCount]` camera mode values.
+       - `offset` is recomputed on decode from distance to head segment `4`
+         (or `6f` when pose is absent).
+   - **Section 3 — Player Input**:
+     - Presence mask. If `presentInpCount > 0`:
+       - `float axisScale` (`127`), `float angleScale` (`100`),
+         `float mouseScale` (`10`).
+       - SoA channels: `walkForward`, `walkRight`, `leftExtend`, `rightExtend`
+         (1st-order delta), `cameraPitch` (1st-order delta), `cameraYawResidual`
+         relative to reconstructed camera yaw (wrapped to `[-180, 180)`,
+         unwrapped 1st-order delta), `actionBits` (XOR delta, unsigned VarInt64),
+         `mouseDeltaX`, `mouseDeltaY` (direct 0th-order).
+   - **Section 4 — Scene & Dynamic `NetScope` State Tracks (Lossless)**:
+     - Sorted deterministically by `(scopeKind, originalNetId)`. Excludes
+       `ScopeKind.Player`.
+     - `ushort trackCount`; per track:
+       - `byte scopeKind`, `uint32 originalNetId`, `int32 runCount`,
+         `byte isFixedSize`.
+       - `runCount` unsigned VarInt64 `frameDelta` (relative to previous run's
+         `startFrame + holdFrames`, `0` baseline for first).
+       - `runCount` unsigned VarInt64 `holdFrames`.
+       - If `isFixedSize == 1`: `int32 fixedBitLength`, `int32 stride`, then
+         `stride` columns of `runCount` bytes encoded with consecutive byte
+         subtraction (`(cur - prev) & 0xFF`).
+       - If `isFixedSize == 0`: repeated `runCount` times: `int32 bitLength`,
+         `int32 byteLength`, `byte[byteLength]`.
+   - **Section 5 — `NetScope` Event Tracks (All `ScopeKind`)**:
+     - Sorted deterministically by `(scopeKind, originalNetId)`.
+     - `ushort eventTrackCount`; per track:
+       - `byte scopeKind`, `uint32 originalNetId`, `int32 eventCount`.
+       - `eventCount` unsigned VarInt64 `frameDelta` (relative to previous
+         event's `frameIndex`, `0` baseline for first).
+       - `eventCount` unsigned VarInt64 `eventBitLength`.
+       - `eventCount` unsigned VarInt64 `eventByteLength`.
+       - Concatenated raw `eventBytes`.
 
 Writes are ALWAYS atomic (write to `<path>.tmp`, flush, then move/replace
 `<path>`).

@@ -55,20 +55,11 @@ namespace TwilightReplay
             if (keepCount < 0)
                 keepCount = 0;
 
-            var trimmedFrames = new List<ReplayFrame>(keepCount);
-            for (int i = 0; i < keepCount; i++)
-                trimmedFrames.Add(srcFrames[i]);
-
-            var outPayload = new SegmentPayload
-            {
-                PlayableFrameCount = trimmedFrames.Count,
-                TransitionFrameCount = 0,
-                Frames = trimmedFrames
-            };
+            SegmentPayload outPayload = srcPayload.CreateTrimmedCopy(keepCount);
 
             SegmentManifest outSeg = srcSeg.Clone();
             outSeg.cumulativeDurationMs = srcSeg.segmentDurationMs;
-            outSeg.playableFrameCount = trimmedFrames.Count;
+            outSeg.playableFrameCount = outPayload.PlayableFrameCount;
             outSeg.transitionFrameCount = 0;
             outSeg.payloadOffset = 0;
             outSeg.payloadCompressedLength = 0;

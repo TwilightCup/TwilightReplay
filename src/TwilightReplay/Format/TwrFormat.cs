@@ -22,8 +22,6 @@ namespace TwilightReplay
         private static readonly byte[] MagicBytes = { (byte)'T', (byte)'W', (byte)'R', (byte)'1' };
         private static readonly UTF8Encoding Utf8NoBom = new UTF8Encoding(false);
         private const int MaxManifestBytes = 16 * 1024 * 1024;
-        private const int MaxFramesPerSegment = 2 * 1024 * 1024;
-        private const int MaxStreamBytes = 64 * 1024 * 1024;
 
         /// <summary>
         /// Writes a complete .twr file atomically to <paramref name="path"/>.
@@ -427,256 +425,25 @@ namespace TwilightReplay
 
         private static byte[] SerializeAndCompressPayload(SegmentPayload payload, out long uncompressedBytes)
         {
-            long rawBytes = 12L; // playableCount + transitionCount + frameCount
             using (var compressedStream = new MemoryStream())
             {
                 using (var gzip = new GZipStream(compressedStream, CompressionMode.Compress, true))
-                using (var bw = new BinaryWriter(gzip, Utf8NoBom))
+                using (var buffered = new BufferedCountingWriteStream(gzip, 65536))
+                using (var bw = new BinaryWriter(buffered, Utf8NoBom))
                 {
-                    List<ReplayFrame> frames = payload.Frames ?? new List<ReplayFrame>();
-                    bw.Write(payload.PlayableFrameCount);
-                    bw.Write(payload.TransitionFrameCount);
-                    bw.Write(frames.Count);
-
-                    for (int i = 0; i < frames.Count; i++)
-                    {
-                        ReplayFrame frame = frames[i] ?? new ReplayFrame();
-                        bw.Write(frame.FrameIndex);
-                        rawBytes += 4L;
-
-                        // Player ragdoll pose (17 segments)
-                        bool hasPose = frame.Pose != null &&
-                                       frame.Pose.Segments != null &&
-                                       frame.Pose.Segments.Length == PlayerPoseSnapshot.RagdollSegmentCount;
-                        bw.Write(hasPose ? (byte)1 : (byte)0);
-                        rawBytes += 1L;
-                        if (hasPose)
-                        {
-                            for (int s = 0; s < PlayerPoseSnapshot.RagdollSegmentCount; s++)
-                            {
-                                SegmentPose sp = frame.Pose.Segments[s];
-                                bw.Write(sp.Position.x);
-                                bw.Write(sp.Position.y);
-                                bw.Write(sp.Position.z);
-                                bw.Write(sp.Rotation.x);
-                                bw.Write(sp.Rotation.y);
-                                bw.Write(sp.Rotation.z);
-                                bw.Write(sp.Rotation.w);
-                            }
-                            rawBytes += PlayerPoseSnapshot.RagdollSegmentCount * 28L;
-                        }
-
-                        // Runner camera snapshot
-                        bool hasCamera = frame.Camera != null;
-                        bw.Write(hasCamera ? (byte)1 : (byte)0);
-                        rawBytes += 1L;
-                        if (hasCamera)
-                        {
-                            RunnerCameraSnapshot cam = frame.Camera;
-                            bw.Write(cam.Position.x);
-                            bw.Write(cam.Position.y);
-                            bw.Write(cam.Position.z);
-                            bw.Write(cam.Rotation.x);
-                            bw.Write(cam.Rotation.y);
-                            bw.Write(cam.Rotation.z);
-                            bw.Write(cam.Rotation.w);
-                            bw.Write(cam.FieldOfView);
-                            bw.Write(cam.CameraMode);
-                            bw.Write(cam.Offset);
-                            rawBytes += 37L;
-                        }
-
-                        // Player input snapshot
-                        bool hasInput = frame.Input != null;
-                        bw.Write(hasInput ? (byte)1 : (byte)0);
-                        rawBytes += 1L;
-                        if (hasInput)
-                        {
-                            PlayerInputSnapshot inp = frame.Input;
-                            bw.Write(inp.WalkForward);
-                            bw.Write(inp.WalkRight);
-                            bw.Write(inp.CameraPitch);
-                            bw.Write(inp.CameraYaw);
-                            bw.Write(inp.LeftExtend);
-                            bw.Write(inp.RightExtend);
-                            bw.Write((ushort)inp.ActionBits);
-                            bw.Write(inp.MouseDeltaX);
-                            bw.Write(inp.MouseDeltaY);
-                            rawBytes += 34L;
-                        }
-
-                        // NetScope frames
-                        List<ScopeFrameData> scopes = frame.Scopes;
-                        int scopeCount = scopes != null ? scopes.Count : 0;
-                        if (scopeCount > ushort.MaxValue)
-                            scopeCount = ushort.MaxValue;
-                        bw.Write((ushort)scopeCount);
-                        rawBytes += 2L;
-
-                        for (int k = 0; k < scopeCount; k++)
-                        {
-                            ScopeFrameData sc = scopes[k];
-                            if (sc == null)
-                            {
-                                bw.Write((byte)ScopeKind.Scene);
-                                bw.Write(0u);
-                                bw.Write(0);
-                                bw.Write(0);
-                                rawBytes += 13L;
-                                continue;
-                            }
-
-                            bw.Write((byte)sc.Kind);
-                            bw.Write(sc.OriginalNetId);
-                            rawBytes += 5L;
-
-                            int stateBits = (sc.StateBitLength > 0 && sc.StateBytes != null && sc.StateBytes.Length > 0)
-                                ? sc.StateBitLength
-                                : 0;
-                            bw.Write(stateBits);
-                            rawBytes += 4L;
-                            if (stateBits > 0)
-                            {
-                                bw.Write(sc.StateBytes.Length);
-                                bw.Write(sc.StateBytes, 0, sc.StateBytes.Length);
-                                rawBytes += 4L + sc.StateBytes.Length;
-                            }
-
-                            int eventBits = (sc.EventBitLength > 0 && sc.EventBytes != null && sc.EventBytes.Length > 0)
-                                ? sc.EventBitLength
-                                : 0;
-                            bw.Write(eventBits);
-                            rawBytes += 4L;
-                            if (eventBits > 0)
-                            {
-                                bw.Write(sc.EventBytes.Length);
-                                bw.Write(sc.EventBytes, 0, sc.EventBytes.Length);
-                                rawBytes += 4L + sc.EventBytes.Length;
-                            }
-                        }
-                    }
-
+                    TwrPayloadCodec.Serialize(bw, payload);
                     bw.Flush();
+                    buffered.Flush();
+                    uncompressedBytes = buffered.TotalBytesWritten;
                 }
 
-                uncompressedBytes = rawBytes;
                 return compressedStream.ToArray();
             }
         }
 
         private static SegmentPayload DeserializePayload(BinaryReader br)
         {
-            int playableCount = br.ReadInt32();
-            int transitionCount = br.ReadInt32();
-            int totalCount = br.ReadInt32();
-
-            if (playableCount < 0 || transitionCount < 0 || totalCount < 0 || totalCount > MaxFramesPerSegment)
-                throw new InvalidDataException("Invalid frame counts in segment payload.");
-
-            var payload = new SegmentPayload
-            {
-                PlayableFrameCount = playableCount,
-                TransitionFrameCount = transitionCount,
-                Frames = new List<ReplayFrame>(totalCount)
-            };
-
-            for (int i = 0; i < totalCount; i++)
-            {
-                var frame = new ReplayFrame();
-                frame.FrameIndex = br.ReadInt32();
-
-                byte hasPose = br.ReadByte();
-                if (hasPose != 0)
-                {
-                    var pose = new PlayerPoseSnapshot();
-                    for (int s = 0; s < PlayerPoseSnapshot.RagdollSegmentCount; s++)
-                    {
-                        float px = br.ReadSingle();
-                        float py = br.ReadSingle();
-                        float pz = br.ReadSingle();
-                        float rx = br.ReadSingle();
-                        float ry = br.ReadSingle();
-                        float rz = br.ReadSingle();
-                        float rw = br.ReadSingle();
-                        pose.Segments[s] = new SegmentPose(new Vector3(px, py, pz), new Quaternion(rx, ry, rz, rw));
-                    }
-                    frame.Pose = pose;
-                }
-
-                byte hasCamera = br.ReadByte();
-                if (hasCamera != 0)
-                {
-                    var cam = new RunnerCameraSnapshot();
-                    float px = br.ReadSingle();
-                    float py = br.ReadSingle();
-                    float pz = br.ReadSingle();
-                    float rx = br.ReadSingle();
-                    float ry = br.ReadSingle();
-                    float rz = br.ReadSingle();
-                    float rw = br.ReadSingle();
-                    cam.Position = new Vector3(px, py, pz);
-                    cam.Rotation = new Quaternion(rx, ry, rz, rw);
-                    cam.FieldOfView = br.ReadSingle();
-                    cam.CameraMode = br.ReadByte();
-                    cam.Offset = br.ReadSingle();
-                    frame.Camera = cam;
-                }
-
-                byte hasInput = br.ReadByte();
-                if (hasInput != 0)
-                {
-                    var inp = new PlayerInputSnapshot();
-                    inp.WalkForward = br.ReadSingle();
-                    inp.WalkRight = br.ReadSingle();
-                    inp.CameraPitch = br.ReadSingle();
-                    inp.CameraYaw = br.ReadSingle();
-                    inp.LeftExtend = br.ReadSingle();
-                    inp.RightExtend = br.ReadSingle();
-                    inp.ActionBits = (ReplayActionBits)br.ReadUInt16();
-                    inp.MouseDeltaX = br.ReadSingle();
-                    inp.MouseDeltaY = br.ReadSingle();
-                    frame.Input = inp;
-                }
-
-                ushort scopeCount = br.ReadUInt16();
-                frame.Scopes = new List<ScopeFrameData>(scopeCount);
-                for (int k = 0; k < scopeCount; k++)
-                {
-                    var sc = new ScopeFrameData();
-                    sc.Kind = (ScopeKind)br.ReadByte();
-                    sc.OriginalNetId = br.ReadUInt32();
-
-                    int stateBits = br.ReadInt32();
-                    sc.StateBitLength = stateBits;
-                    if (stateBits > 0)
-                    {
-                        int stateBytesLen = br.ReadInt32();
-                        if (stateBytesLen < 0 || stateBytesLen > MaxStreamBytes)
-                            throw new InvalidDataException("Invalid state stream byte length: " + stateBytesLen);
-                        sc.StateBytes = br.ReadBytes(stateBytesLen);
-                        if (sc.StateBytes.Length != stateBytesLen)
-                            throw new EndOfStreamException("Unexpected end of stream reading scope state bytes.");
-                    }
-
-                    int eventBits = br.ReadInt32();
-                    sc.EventBitLength = eventBits;
-                    if (eventBits > 0)
-                    {
-                        int eventBytesLen = br.ReadInt32();
-                        if (eventBytesLen < 0 || eventBytesLen > MaxStreamBytes)
-                            throw new InvalidDataException("Invalid event stream byte length: " + eventBytesLen);
-                        sc.EventBytes = br.ReadBytes(eventBytesLen);
-                        if (sc.EventBytes.Length != eventBytesLen)
-                            throw new EndOfStreamException("Unexpected end of stream reading scope event bytes.");
-                    }
-
-                    frame.Scopes.Add(sc);
-                }
-
-                payload.Frames.Add(frame);
-            }
-
-            return payload;
+            return TwrPayloadCodec.Deserialize(br);
         }
 
         private static string FormatFileTimestamp(string createdUtc)
@@ -907,6 +674,90 @@ namespace TwilightReplay
             public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
             public override void SetLength(long value) { throw new NotSupportedException(); }
             public override void Write(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+        }
+
+        /// <summary>
+        /// Write-only buffered stream wrapper that avoids per-primitive calls into <see cref="GZipStream"/>
+        /// and counts total uncompressed bytes written. Does not close the inner stream.
+        /// </summary>
+        private sealed class BufferedCountingWriteStream : Stream
+        {
+            private readonly Stream _inner;
+            private readonly byte[] _buffer;
+            private int _pos;
+            private long _totalBytesWritten;
+
+            public BufferedCountingWriteStream(Stream inner, int bufferSize)
+            {
+                _inner = inner;
+                _buffer = new byte[bufferSize > 0 ? bufferSize : 65536];
+            }
+
+            public long TotalBytesWritten { get { return _totalBytesWritten; } }
+
+            public override bool CanRead { get { return false; } }
+            public override bool CanSeek { get { return false; } }
+            public override bool CanWrite { get { return true; } }
+            public override long Length { get { throw new NotSupportedException(); } }
+            public override long Position
+            {
+                get { throw new NotSupportedException(); }
+                set { throw new NotSupportedException(); }
+            }
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                if (count <= 0)
+                    return;
+
+                _totalBytesWritten += count;
+
+                if (count >= _buffer.Length)
+                {
+                    if (_pos > 0)
+                    {
+                        _inner.Write(_buffer, 0, _pos);
+                        _pos = 0;
+                    }
+                    _inner.Write(buffer, offset, count);
+                    return;
+                }
+
+                int space = _buffer.Length - _pos;
+                if (count > space)
+                {
+                    _inner.Write(_buffer, 0, _pos);
+                    _pos = 0;
+                }
+
+                Buffer.BlockCopy(buffer, offset, _buffer, _pos, count);
+                _pos += count;
+            }
+
+            public override void WriteByte(byte value)
+            {
+                if (_pos >= _buffer.Length)
+                {
+                    _inner.Write(_buffer, 0, _pos);
+                    _pos = 0;
+                }
+                _buffer[_pos++] = value;
+                _totalBytesWritten++;
+            }
+
+            public override void Flush()
+            {
+                if (_pos > 0)
+                {
+                    _inner.Write(_buffer, 0, _pos);
+                    _pos = 0;
+                }
+                _inner.Flush();
+            }
+
+            public override int Read(byte[] buffer, int offset, int count) { throw new NotSupportedException(); }
+            public override long Seek(long offset, SeekOrigin origin) { throw new NotSupportedException(); }
+            public override void SetLength(long value) { throw new NotSupportedException(); }
         }
     }
 }

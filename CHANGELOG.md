@@ -14,4 +14,5 @@ This file contains user-facing release notes for TwilightReplay. Only changes th
   - Added live `HSRTimer` HUD synchronization during replay playback via `HudDisplayOverride`, displaying the replay's game time, segment time, previous/cumulative segment totals, state, recorded tags, and invalid reasons without affecting live timer state.
   - Added a local single-level replay list overlaid on the level preview image in `LevelSelectMenu2` plus a top-bar **Replays** button opening a dedicated native `ReplaysMenu` browser, both sharing synchronized Tag (`All` / `Any` / `Selected` HSRTimer tags) and Sort (`Fastest` / `Newest`) filters.
   - Added an HSRTimer settings panel tab (`en` and `zh-Hans` localization), an opt-in debug logging toggle with runtime performance diagnostics, and in-game dev console commands (`replay ...` / `twr ...`).
+  - Optimized `.twr` replay payload compression with columnar predictive encoding, live deduplication of unchanged scene states, and removal of redundant player network state data for significantly smaller replay file sizes and lower memory usage.
 - **Contributors:** _To be filled from PRs merged into dev._

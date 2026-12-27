@@ -1,14 +1,25 @@
+using System.Reflection;
 using UnityEngine;
 
 namespace TwilightReplay
 {
     /// <summary>
-    /// Captures and applies the deterministic 17-segment HFF ragdoll pose track (R1.5, R4.3).
+    /// Captures and applies the deterministic 17-segment HFF ragdoll pose track (R1.5, R4.3)
+    /// and the 2-bit <c>HumanHead.underwaterState</c> field.
     /// </summary>
     public static class RagdollPoseUtil
     {
         // Indices of the four segments NOT registered as NetBody in NetPlayer.SetupBodies().
         private static readonly int[] NonNetworkedSegmentIndices = { 7, 10, 13, 16 };
+
+        private static readonly FieldInfo UnderwaterStateField =
+            typeof(HumanHead).GetField("underwaterState", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly MethodInfo ApplyUnderwaterStateMethod =
+            typeof(HumanHead).GetMethod("ApplyUnderwaterState", BindingFlags.Instance | BindingFlags.NonPublic, null, new[] { typeof(uint) }, null);
+
+        private static Human _cachedHuman;
+        private static HumanHead _cachedHead;
+        private static readonly object[] ApplyUnderwaterArgs = new object[1];
 
         /// <summary>
         /// Captures world-space position and rotation of all 17 ragdoll segments.
@@ -98,6 +109,64 @@ namespace TwilightReplay
             return human.transform.position;
         }
 
+        /// <summary>
+        /// Captures the 2-bit <c>HumanHead.underwaterState</c> (0 = above, 1 = underwater, 2 = drowned).
+        /// </summary>
+        public static byte CaptureUnderwaterState(Human human)
+        {
+            HumanHead head = ResolveHumanHead(human);
+            if (head == null || UnderwaterStateField == null)
+                return 0;
+
+            try
+            {
+                uint val = (uint)UnderwaterStateField.GetValue(head);
+                return val > 2u ? (byte)2 : (byte)val;
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// Applies the 2-bit <c>HumanHead.underwaterState</c> via <c>HumanHead.ApplyUnderwaterState(uint)</c>.
+        /// </summary>
+        public static void ApplyUnderwaterState(Human human, byte state)
+        {
+            HumanHead head = ResolveHumanHead(human);
+            if (head == null || ApplyUnderwaterStateMethod == null)
+                return;
+
+            try
+            {
+                uint clamped = state > 2 ? 2u : (uint)state;
+                ApplyUnderwaterArgs[0] = clamped;
+                ApplyUnderwaterStateMethod.Invoke(head, ApplyUnderwaterArgs);
+            }
+            catch
+            {
+                // Best-effort audio/state sync.
+            }
+        }
+
+        private static HumanHead ResolveHumanHead(Human human)
+        {
+            if (human == null || human.ragdoll == null || human.ragdoll.partHead == null ||
+                human.ragdoll.partHead.transform == null)
+            {
+                return null;
+            }
+
+            if (ReferenceEquals(human, _cachedHuman) && _cachedHead != null)
+                return _cachedHead;
+
+            HumanHead head = human.ragdoll.partHead.transform.GetComponent<HumanHead>();
+            _cachedHuman = human;
+            _cachedHead = head;
+            return head;
+        }
+
         private static void ApplySegment(HumanSegment seg, SegmentPose a, SegmentPose b, float t)
         {
             if (seg == null || seg.transform == null)
@@ -117,6 +186,12 @@ namespace TwilightReplay
             {
                 seg.transform.position = Vector3.Lerp(a.Position, b.Position, t);
                 seg.transform.rotation = Quaternion.Slerp(a.Rotation, b.Rotation, t);
+            }
+
+            if (seg.rigidbody != null && !seg.rigidbody.isKinematic)
+            {
+                seg.rigidbody.velocity = Vector3.zero;
+                seg.rigidbody.angularVelocity = Vector3.zero;
             }
         }
 
