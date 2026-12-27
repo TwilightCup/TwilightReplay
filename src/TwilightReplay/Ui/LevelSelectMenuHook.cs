@@ -448,14 +448,16 @@ namespace TwilightReplay
 
             st.EmptyLabel.gameObject.SetActive(false);
             st.DesiredHeight = 12f + items.Count * 36f + (items.Count - 1) * 4f;
+            int validRank = 0;
             for (int i = 0; i < items.Count; i++)
             {
                 ReplayProjectedItem item = items[i];
-                AddOverlayRow(st.ListContent, item);
+                int rank = item.IsValid ? ++validRank : 0;
+                AddOverlayRow(st.ListContent, item, rank);
             }
         }
 
-        private static void AddOverlayRow(RectTransform content, ReplayProjectedItem item)
+        private static void AddOverlayRow(RectTransform content, ReplayProjectedItem item, int rank)
         {
             string timeStr = TwrFormat.FormatDurationMs(item.DisplayDurationMs);
             string runner = !string.IsNullOrEmpty(item.PlayerName) ? item.PlayerName : "Player";
@@ -497,6 +499,11 @@ namespace TwilightReplay
             rowLayout.childAlignment = TextAnchor.MiddleLeft;
             rowLayout.childForceExpandWidth = false;
             rowLayout.childForceExpandHeight = true;
+
+            string rankStr = rank > 0 ? "#" + rank : "";
+            TextMeshProUGUI rankText = UiUtil.CreateLabel("Rank", btn.transform, rankStr, 16f,
+                new Color(0.15f, 0.15f, 0.15f, 0.90f), TextAlignmentOptions.Left, true);
+            rankText.gameObject.AddComponent<LayoutElement>().preferredWidth = 44f;
 
             TextMeshProUGUI runnerText = UiUtil.CreateLabel("Runner", btn.transform, runner, 18f,
                 Color.black, TextAlignmentOptions.Left, true);

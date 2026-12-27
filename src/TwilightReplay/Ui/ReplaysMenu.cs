@@ -67,6 +67,7 @@ namespace TwilightReplay
         private struct RowVisual
         {
             public Button Button;
+            public TextMeshProUGUI Rank;
             public TextMeshProUGUI Runner;
             public TextMeshProUGUI Time;
             public TextMeshProUGUI Tag;
@@ -294,6 +295,9 @@ namespace TwilightReplay
             hlg.childForceExpandHeight = true;
 
             Color hdrColor = new Color(1f, 1f, 1f, 0.90f);
+            TextMeshProUGUI colRank = UiUtil.CreateLabel("ColRank", hdr.transform, "", 15f, hdrColor, TextAlignmentOptions.Left, true);
+            colRank.gameObject.AddComponent<LayoutElement>().preferredWidth = 48f;
+
             TextMeshProUGUI colRunner = UiUtil.CreateLabel("ColRunner", hdr.transform, "Runner", 15f, hdrColor, TextAlignmentOptions.Left, true);
             colRunner.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
@@ -547,15 +551,17 @@ namespace TwilightReplay
             if (_selectedIndex < 0 || _selectedIndex >= _currentItems.Count)
                 _selectedIndex = 0;
 
+            int validRank = 0;
             for (int i = 0; i < _currentItems.Count; i++)
             {
                 ReplayProjectedItem item = _currentItems[i];
                 bool selected = (i == _selectedIndex);
-                _rows.Add(CreateReplayRow(item, i, selected));
+                int rank = item.IsValid ? ++validRank : 0;
+                _rows.Add(CreateReplayRow(item, i, rank, selected));
             }
         }
 
-        private RowVisual CreateReplayRow(ReplayProjectedItem item, int index, bool selected)
+        private RowVisual CreateReplayRow(ReplayProjectedItem item, int index, int rank, bool selected)
         {
             Color bg = GetRowColor(item, selected);
             TextMeshProUGUI dummy;
@@ -573,6 +579,11 @@ namespace TwilightReplay
             hlg.childAlignment = TextAnchor.MiddleLeft;
             hlg.childForceExpandWidth = false;
             hlg.childForceExpandHeight = true;
+
+            string rankStr = rank > 0 ? "#" + rank : "";
+            TextMeshProUGUI rankLbl = UiUtil.CreateLabel("Rank", btn.transform, rankStr, 16f,
+                Color.white, TextAlignmentOptions.Left, true);
+            rankLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 48f;
 
             string runner = !string.IsNullOrEmpty(item.PlayerName) ? item.PlayerName : "Player";
             TextMeshProUGUI runnerLbl = UiUtil.CreateLabel("Runner", btn.transform, runner, 18f,
@@ -597,6 +608,7 @@ namespace TwilightReplay
             var visual = new RowVisual
             {
                 Button = btn,
+                Rank = rankLbl,
                 Runner = runnerLbl,
                 Time = timeLbl,
                 Tag = tagLbl,
@@ -661,6 +673,7 @@ namespace TwilightReplay
 
             if (selected)
             {
+                row.Rank.CrossFadeColor(new Color(0.85f, 0.88f, 0.92f, 1f), dur, true, true);
                 row.Runner.CrossFadeColor(Color.white, dur, true, true);
                 row.Time.CrossFadeColor(new Color(1f, 0.90f, 0.55f, 1f), dur, true, true);
                 row.Tag.CrossFadeColor(new Color(0.88f, 0.90f, 0.94f, 1f), dur, true, true);
@@ -668,6 +681,7 @@ namespace TwilightReplay
             }
             else
             {
+                row.Rank.CrossFadeColor(new Color(0.15f, 0.15f, 0.15f, 0.90f), dur, true, true);
                 row.Runner.CrossFadeColor(Color.black, dur, true, true);
                 row.Time.CrossFadeColor(new Color(0.10f, 0.10f, 0.10f, 1f), dur, true, true);
                 row.Tag.CrossFadeColor(new Color(0.12f, 0.12f, 0.12f, 0.92f), dur, true, true);
