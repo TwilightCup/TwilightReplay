@@ -489,7 +489,7 @@ namespace TwilightReplay
                 targetBg = new Color(1f, 1f, 1f, normalAlpha);
                 colors.normalColor = targetBg;
                 colors.highlightedColor = new Color(1f, 1f, 1f, 1f);
-                colors.pressedColor = new Color(1f, 1f, 1f, 1f);
+                colors.pressedColor = new Color(1f, 1f, 1f, Mathf.Lerp(normalAlpha, 1f, 0.5f));
                 colors.disabledColor = new Color(1f, 1f, 1f, normalAlpha * 0.45f);
                 targetFg = Color.black;
             }

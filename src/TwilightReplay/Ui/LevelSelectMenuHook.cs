@@ -815,7 +815,7 @@ namespace TwilightReplay
             ColorBlock colors = btn.colors;
             colors.normalColor = bg;
             colors.highlightedColor = new Color(bg.r, bg.g, bg.b, 1f);
-            colors.pressedColor = new Color(bg.r, bg.g, bg.b, 1f);
+            colors.pressedColor = new Color(bg.r, bg.g, bg.b, Mathf.Lerp(bg.a, 1f, 0.5f));
             colors.fadeDuration = 0.14f;
             btn.colors = colors;
             if (btn.targetGraphic != null)
