@@ -84,6 +84,14 @@ namespace TwilightReplay
             if (camController == null)
                 return;
 
+            // Preserve saved pre-playback settings if already attached to the same controller.
+            if (_attached && _camController == camController)
+            {
+                camController.enabled = false;
+                ApplyListenerOverride();
+                return;
+            }
+
             if (_attached && _camController != camController)
                 Detach();
 

@@ -41,3 +41,19 @@ Part of the [TwilightReplay Specification](README.md). Covers **Appendix C**.
   created inactive before `AddComponent`, add `RectTransform` and `CanvasGroup`
   in `Awake()`, and ensure a `GraphicRaycaster` exists on the parent `Canvas`
   in `OnTansitionedIn()`.
+- **C.6 Vanilla `CompleteLevel()` One-Way State & Unity 2017 Async Preload Drain**:
+  Vanilla `BuiltinLevel.CompleteLevel()` invokes `DisableOnExit.ExitingLevel`
+  and `NetScope.ExitingLevel` directly inside the active level scene (without
+  loading `"Empty"`), deactivating level geometry and marking scene scopes as
+  exiting. Because many `HumanAPI` components (such as `SoundManager.OnEnable`)
+  are not safe to re-enable after `DisableOnExit`, seeking back from a
+  completed transition state into playable frames of the same segment always
+  reloads the level cleanly. Furthermore, Unity 2017 cannot cancel an in-flight
+  `AsyncOperation` held at `allowSceneActivation = false` — calling
+  `LoadScene("Empty")` (such as inside `App.PauseLeave`) before releasing it
+  deadlocks Unity's scene queue. On abort or exit during preload,
+  `TwilightReplay` sets `allowSceneActivation = true`, keeps `HSRTimer`
+  suppressed and `Physics.autoSimulation = false` until `isDone`, skips
+  `Game.AfterLoad`, ensures `App.state == AppSate.PlayLevel` (required by
+  `App.PauseLeave` to enter the main menu), and then completes menu teardown
+  and player reset cleanly.

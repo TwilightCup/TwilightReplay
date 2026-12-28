@@ -60,7 +60,10 @@ namespace TwilightReplay
             {
                 _isScrubbing = false;
                 if (pm != null)
+                {
                     pm.PointerOverHud = false;
+                    pm.IsTimelineScrubbing = false;
+                }
                 return;
             }
 
@@ -72,6 +75,7 @@ namespace TwilightReplay
             if (pm.ExitConfirmOpen)
             {
                 _isScrubbing = false;
+                pm.IsTimelineScrubbing = false;
                 pm.PointerOverHud = true;
                 DrawExitConfirmDialog(pm);
                 return;
@@ -80,6 +84,7 @@ namespace TwilightReplay
             if (!pm.HudVisible)
             {
                 _isScrubbing = false;
+                pm.IsTimelineScrubbing = false;
                 pm.PointerOverHud = false;
                 return;
             }
@@ -160,7 +165,7 @@ namespace TwilightReplay
             if (manifest != null && !manifest.isValid)
                 leftParts.Add("<color=#FF6B6B>[" + loc.Get("HUD_INVALID_BADGE") + "]</color>");
 
-            if (pm.IsLoadingSegment)
+            if (pm.IsLoadingSegment || pm.IsTransitionLoading)
                 leftParts.Add("<color=#FFD166>" + loc.Get("HUD_LOADING_LEVEL") + "</color>");
 
             string leftText = string.Join("  ·  ", leftParts.ToArray());
@@ -183,10 +188,13 @@ namespace TwilightReplay
             float trackHeight = 10f;
             var trackRect = new Rect(rect.x, rect.y + (rect.height - trackHeight) * 0.5f, rect.width, trackHeight);
             var hitRect = new Rect(rect.x, rect.y, rect.width, rect.height);
-            bool isLoading = pm.IsLoadingSegment;
+            bool isLoading = pm.IsSeekLocked;
 
-            if (isLoading)
+            if (isLoading || (_isScrubbing && !Input.GetMouseButton(0)))
+            {
                 _isScrubbing = false;
+                pm.IsTimelineScrubbing = false;
+            }
 
             int totalFrames = Math.Max(1, pm.TotalGlobalFrames);
             int maxSeekFrame = Math.Max(0, pm.TotalGlobalFrames - 1);
@@ -254,24 +262,28 @@ namespace TwilightReplay
             {
                 if (hoveredMarker != null)
                 {
-                    pm.SeekGlobalFrame(hoveredMarker.GlobalFrame);
                     _isScrubbing = false;
+                    pm.IsTimelineScrubbing = false;
+                    pm.SeekGlobalFrame(hoveredMarker.GlobalFrame);
                 }
                 else
                 {
                     _isScrubbing = true;
+                    pm.IsTimelineScrubbing = true;
                     SeekFromMouseX(pm, trackRect, ev.mousePosition.x, maxSeekFrame);
                 }
                 ev.Use();
             }
             else if (ev.type == EventType.MouseDrag && ev.button == 0 && _isScrubbing)
             {
+                pm.IsTimelineScrubbing = true;
                 SeekFromMouseX(pm, trackRect, ev.mousePosition.x, maxSeekFrame);
                 ev.Use();
             }
             else if (ev.type == EventType.MouseUp && ev.button == 0 && _isScrubbing)
             {
                 _isScrubbing = false;
+                pm.IsTimelineScrubbing = false;
                 ev.Use();
             }
 
@@ -316,9 +328,9 @@ namespace TwilightReplay
                 pm.TogglePause();
             curX += 72f + gap;
 
-            // Prev / Next frame (disabled while loading a segment)
+            // Prev / Next frame (disabled while a segment load or background preload is in flight)
             bool prevEnabled = GUI.enabled;
-            GUI.enabled = prevEnabled && !pm.IsLoadingSegment;
+            GUI.enabled = prevEnabled && !pm.IsSeekLocked;
 
             var prevRect = new Rect(curX, y, 36f, h);
             if (GUI.Button(prevRect, "<|", _button))

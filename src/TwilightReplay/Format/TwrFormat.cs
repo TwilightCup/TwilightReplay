@@ -242,6 +242,15 @@ namespace TwilightReplay
         /// </summary>
         public static bool TryReadSegmentPayload(string path, SegmentManifest seg, out SegmentPayload payload, out string error)
         {
+            return TryReadSegmentPayload(path, seg, false, out payload, out error);
+        }
+
+        /// <summary>
+        /// Seeks directly to a single segment's compressed blob, decompresses it, and deserializes its frames.
+        /// When <paramref name="suppressDebugLog"/> is true, skips BepInEx logging so this method can run safely on a worker thread.
+        /// </summary>
+        public static bool TryReadSegmentPayload(string path, SegmentManifest seg, bool suppressDebugLog, out SegmentPayload payload, out string error)
+        {
             payload = null;
             error = null;
 
@@ -261,7 +270,7 @@ namespace TwilightReplay
                 return false;
             }
 
-            bool debug = ReplayLog.IsDebugEnabled;
+            bool debug = !suppressDebugLog && ReplayLog.IsDebugEnabled;
             long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
 
             try

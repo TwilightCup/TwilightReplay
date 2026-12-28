@@ -115,7 +115,7 @@ namespace TwilightReplay
                 return true;
 
             ReplayPlaybackManager mgr = ReplayPlaybackManager.Instance;
-            if (mgr == null || mgr.IsPaused || mgr.ExitConfirmOpen || mgr.IsLoadingSegment)
+            if (mgr == null || mgr.IsPaused || mgr.ExitConfirmOpen || mgr.IsLoadingSegment || mgr.IsWaitingAtTransitionTail)
             {
                 __result = Vector2.zero;
                 return false;

@@ -140,6 +140,9 @@ namespace TwilightReplay
                           " speed=" + pm.PlaybackSpeed.ToString("0.##", CultureInfo.InvariantCulture) + "x" +
                           " cam=" + pm.CameraMode +
                           " hud=" + pm.HudVisible +
+                          " levelTransition=" + pm.IsInLevelTransition +
+                          " transitionLoading=" + pm.IsTransitionLoading +
+                          " tailWait=" + pm.IsWaitingAtTransitionTail +
                           " exitConfirm=" + pm.ExitConfirmOpen);
             }
             else
@@ -333,7 +336,7 @@ namespace TwilightReplay
                 }
             }
 
-            if (pm.IsLoadingSegment)
+            if (pm.IsSeekLocked)
             {
                 Print("Cannot seek while a level is loading.");
                 return;
@@ -365,7 +368,7 @@ namespace TwilightReplay
                 return;
             }
 
-            if (pm.IsLoadingSegment)
+            if (pm.IsSeekLocked)
             {
                 Print("Cannot step while a level is loading.");
                 return;

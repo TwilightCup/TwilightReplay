@@ -18,11 +18,44 @@ Part of the [TwilightReplay Specification](README.md). Covers **R6**.
     ([Appendix C.3](ENGINE_INVARIANTS.md)).
   - Arms playback on `Game.AfterLoad` before live simulation disturbs the
     scene.
-  - In multi-level mode, playing past the end of segment `i`
-    (`playableFrameCount + transitionFrameCount`) automatically loads segment
-    `i + 1` and resumes seamlessly.
-  - Scrubbing or clicking a level marker that targets a different segment
-    reloads that target level and seeks immediately to the target frame.
+  - In multi-level mode, crossing from segment `i`'s playable frames
+    (`playableFrameCount`) into its recorded inter-level transition frames
+    follows HFF's vanilla level-passing mechanism directly inside level `i`'s
+    scene without loading `"Empty"`: it calls
+    `Game.currentLevel.CompleteLevel()` (triggering `DisableOnExit.ExitingLevel`
+    to hide level geometry and `NetScope.ExitingLevel` to mark level scopes as
+    exiting), sets `Game.instance.state = GameState.LoadingLevel`, releases
+    segment `i`'s `Scene`/`Dynamic` scope streams while retaining its frame
+    list and `NetPlayer` event stream, and preserves level `i`'s own sky, fog,
+    lighting, clouds, and camera attachment so all three camera modes remain
+    active.
+  - While normal playback advances through the transition frames, the engine
+    concurrently decodes segment `i + 1`'s `.twr` payload on a background
+    thread and (after matching vanilla `Game.PassLevel`'s 1-frame yield)
+    preloads segment `i + 1`'s scene directly via `LoadSceneAsync(..., Single)`
+    with `allowSceneActivation = false` (displaying HFF's vanilla
+    `SubtitleManager` loading progress ring).
+    - If playback preloads faster than recording (or playback is slowed down /
+      paused), scene activation is held until all recorded transition frames
+      finish and playback is unpaused.
+    - If playback loads slower than recording (or `transitionFrameCount == 0`),
+      playback pauses and waits at the tail end of the transition segment
+      (`frameCount - 1`, bumping `Application.backgroundLoadingPriority` to
+      `High`) until preloading finishes, then activates segment `i + 1` at
+      frame `0` seamlessly.
+  - Scrubbing or single-frame stepping directly into a transition frame of the
+    currently loaded segment calls `CompleteLevel()` immediately in an idle
+    inspection state (displaying that frame's falling pose and camera without
+    launching an uncancellable preload until playback resumes and scrubbing
+    ends). Seeking into a transition frame of a different segment loads that
+    segment's scene and completes it inside `Game.AfterLoad` before the first
+    frame renders. While a background preload or scene load is in flight,
+    timeline seeking and single-frame stepping are locked while pause, speed
+    presets, camera switching, and ESC exit remain responsive.
+  - Scrubbing or clicking a level marker that targets a playable frame of
+    another segment (or back into segment `i`'s playable frames after
+    `CompleteLevel()` has run) reloads that target level cleanly and seeks
+    immediately to the target frame.
 - **R6.2 Simulation Isolation and Smooth Interpolation**
   - Keeps `ReplayRecorder.isPlaying == true` (while overriding
     `ReplayRecorder.Update`, `PostSimulate`, and `Play`) so HFF's ~35 networked
@@ -91,11 +124,13 @@ Part of the [TwilightReplay Specification](README.md). Covers **R6**.
     playback while open and unlocking the cursor).
   - **Confirm**: cleanly restores all modified engine state
     (`cameraController.enabled = true`, `Listener` override cleared,
-    `ReplayRecorder` state `None`, `HSRTimer` unsuppressed,
-    `TwilightInputOverlay` override cleared,
+    `SubtitleManager` progress cleared, `ReplayRecorder` state `None`,
+    `HSRTimer` unsuppressed, `TwilightInputOverlay` override cleared,
     `MenuSystem.keyboardState = KeyboardState.None`, `Time.timeScale = 1f`),
-    exits back to the menu (`App.instance.PauseLeave(false)`), resets the
-    persistent local player character via `NetGame.instance.StopLocalGame()` /
+    drains any in-flight `allowSceneActivation = false` transition preload
+    before leaving ([Appendix C.6](ENGINE_INVARIANTS.md)), exits back to the
+    menu (`App.instance.PauseLeave(false)`), resets the persistent local player
+    character via `NetGame.instance.StopLocalGame()` /
     `NetGame.instance.StartLocalGame()` (matching vanilla customization exit so
     the ragdoll never receives a snap impulse or abnormal posture), and finally
     restores `Physics.autoSimulation = true`.
@@ -113,8 +148,9 @@ Part of the [TwilightReplay Specification](README.md). Covers **R6**.
       snapshot.
     - `MouseCursorOverlay.ReadMouseDelta(SettingsModel)`: returns the recorded
       frame's mouse delta scaled by playback speed (or `Vector2.zero` while
-      paused), so both key grids, Raining Keys, and the mouse cursor trail play
-      back faithfully.
+      paused, during blocking level loads, or while waiting at the tail end of
+      an inter-level transition), so both key grids, Raining Keys, and the
+      mouse cursor trail play back faithfully.
 - **R6.8 `HSRTimer` HUD Time Synchronization**
   - Registers a zero-allocation `HudDisplayOverride` provider
     (`ReplayPlaybackManager.SuppressionSourceId`, see

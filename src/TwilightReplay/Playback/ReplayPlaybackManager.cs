@@ -1,10 +1,14 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using HSRTimer;
+using HumanAPI;
+using I2.Loc;
 using Multiplayer;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace TwilightReplay
 {
@@ -54,6 +58,24 @@ namespace TwilightReplay
             public string[] AccumulatedInvalidReasons;
         }
 
+        private enum TransitionPreloadState
+        {
+            None = 0,
+            Loading = 1,
+            ReadyToActivate = 2,
+            Activating = 3
+        }
+
+        private sealed class PayloadReadJob
+        {
+            public string FilePath;
+            public SegmentManifest Segment;
+            public volatile bool Done;
+            public SegmentPayload Result;
+            public string Error;
+            public double ReadMs;
+        }
+
         private static readonly string[] EmptyStrings = new string[0];
 
         private readonly List<PlaybackSegmentSlot> _playbackSegments = new List<PlaybackSegmentSlot>();
@@ -89,6 +111,21 @@ namespace TwilightReplay
         private bool _suppressionRegistered;
         private string[] _displayEnabledTags = EmptyStrings;
         private bool _reachedPlaybackEnd;
+
+        // Inter-level vanilla CompleteLevel/DisableOnExit transition and background preload state (R6.1).
+        private bool _inLevelTransition;
+        private bool _transitionFramesCompleted;
+        private bool _waitingAtTransitionTail;
+        private bool _skipNextDeltaAdvance;
+        private TransitionPreloadState _preloadState;
+        private Coroutine _preloadCoroutine;
+        private AsyncOperation _activePreloadOp;
+        private SwitchAssetBundle.LoadingCurrentScene _activeSwitchLoader;
+        private bool _preloadAbortToExit;
+        private bool _pendingAbortReturnToMenu;
+        private bool _drainingPreloadForExit;
+        private bool _preloadWorkshopFallback;
+        private bool _showedSubtitleLoading;
 
         // Playback performance diagnostics (only populated when ReplayLog.IsDebugEnabled).
         private long _perfSceneLoadStartTs;
@@ -198,6 +235,47 @@ namespace TwilightReplay
             get { return _loadingSegment; }
         }
 
+        /// <summary>
+        /// True while displaying inter-level transition frames inside the completed level scene
+        /// (after vanilla <c>Level.CompleteLevel()</c> / <c>DisableOnExit</c>).
+        /// </summary>
+        public bool IsInLevelTransition
+        {
+            get { return _inLevelTransition; }
+        }
+
+        /// <summary>
+        /// True while a background next-level preload or activation is in flight during transition.
+        /// </summary>
+        public bool IsTransitionLoading
+        {
+            get { return _preloadState != TransitionPreloadState.None; }
+        }
+
+        /// <summary>
+        /// True when playback reached the tail end of the recorded transition frames and is
+        /// paused waiting for the next level to finish loading.
+        /// </summary>
+        public bool IsWaitingAtTransitionTail
+        {
+            get { return _inLevelTransition && _waitingAtTransitionTail; }
+        }
+
+        /// <summary>
+        /// True when timeline scrubbing and single-frame stepping must be locked because
+        /// a scene load or background transition preload is in flight.
+        /// </summary>
+        public bool IsSeekLocked
+        {
+            get { return _loadingSegment || _preloadState != TransitionPreloadState.None; }
+        }
+
+        /// <summary>
+        /// Set by <c>PlaybackHud</c> while the user is actively dragging the timeline scrubber
+        /// so unpaused drags through transition frames do not launch an uncancellable preload mid-drag.
+        /// </summary>
+        public bool IsTimelineScrubbing { get; set; }
+
         public string LastLoadError
         {
             get { return _lastLoadError; }
@@ -292,7 +370,7 @@ namespace TwilightReplay
             if (_suppressionRegistered)
                 return;
             _suppressionRegistered = true;
-            TimerCore.RegisterSuppression(SuppressionSourceId, () => IsPlaying);
+            TimerCore.RegisterSuppression(SuppressionSourceId, () => IsPlaying || _drainingPreloadForExit);
             HudDisplayOverride.Register(SuppressionSourceId, GetHudDisplaySnapshot);
         }
 
@@ -311,6 +389,11 @@ namespace TwilightReplay
         public bool StartMultiLevel(ReplayFileEntry entry, out string error)
         {
             error = null;
+            if (_drainingPreloadForExit || _preloadState != TransitionPreloadState.None)
+            {
+                error = "A level transition load is still finishing; try again in a moment.";
+                return false;
+            }
             if (entry == null || entry.Manifest == null || entry.Manifest.segments == null || entry.Manifest.segments.Count == 0)
             {
                 error = "Replay entry has no segments.";
@@ -477,6 +560,11 @@ namespace TwilightReplay
         public bool StartSingleLevel(ReplayFileEntry entry, int segmentIndex, out string error)
         {
             error = null;
+            if (_drainingPreloadForExit || _preloadState != TransitionPreloadState.None)
+            {
+                error = "A level transition load is still finishing; try again in a moment.";
+                return false;
+            }
             if (entry == null || entry.Manifest == null || entry.Manifest.segments == null)
             {
                 error = "Replay entry is invalid.";
@@ -573,11 +661,12 @@ namespace TwilightReplay
         public void Stop(bool returnToMenu = true)
         {
             bool wasPlaying = IsPlaying;
+            bool hadInFlightPreload = _preloadState != TransitionPreloadState.None;
             if (wasPlaying)
             {
                 FlushPlaybackPerfWindow("stop");
                 if (ReplayLog.IsDebugEnabled)
-                    ReplayLog.Debug("Play[Stop] returnToMenu=" + returnToMenu);
+                    ReplayLog.Debug("Play[Stop] returnToMenu=" + returnToMenu + " preloadState=" + _preloadState);
             }
 
             ReleaseSegmentFrames();
@@ -596,13 +685,64 @@ namespace TwilightReplay
             TotalDurationMs = 0L;
             CurrentInputSnapshot = null;
             PointerOverHud = false;
+            IsTimelineScrubbing = false;
             _loadingSegment = false;
+            _inLevelTransition = false;
+            _transitionFramesCompleted = false;
+            _waitingAtTransitionTail = false;
+            _skipNextDeltaAdvance = false;
+            _preloadWorkshopFallback = false;
             _lastLoadError = null;
             _exitConfirmOpen = false;
             _isPaused = false;
             _displayEnabledTags = EmptyStrings;
             _reachedPlaybackEnd = false;
             IsPlaying = false;
+
+            ClearSubtitleLoadingProgress();
+
+            // Unity 2017 cannot cancel an in-flight LoadSceneAsync with allowSceneActivation=false:
+            // calling LoadScene("Empty") inside PauseLeave before releasing it would deadlock the
+            // scene load queue. Drain the pending activation cleanly and complete menu exit once done.
+            if (hadInFlightPreload && returnToMenu && gameObject.activeInHierarchy && _preloadCoroutine != null)
+            {
+                _cameraController.Detach();
+                if (ReplayRecorder.instance != null)
+                    ReplayRecorder.instance.state = ReplayRecorder.ReplayState.None;
+                MenuSystem.keyboardState = KeyboardState.None;
+                Time.timeScale = 1f;
+
+                _preloadAbortToExit = true;
+                _pendingAbortReturnToMenu = true;
+                _drainingPreloadForExit = true;
+                Application.backgroundLoadingPriority = ThreadPriority.High;
+                if (_activePreloadOp != null)
+                    _activePreloadOp.allowSceneActivation = true;
+                return;
+            }
+
+            if (hadInFlightPreload)
+            {
+                _preloadAbortToExit = true;
+                _pendingAbortReturnToMenu = false;
+                _drainingPreloadForExit = false;
+                if (_activePreloadOp != null)
+                    _activePreloadOp.allowSceneActivation = true;
+                if (_preloadCoroutine != null)
+                {
+                    StopCoroutine(_preloadCoroutine);
+                    _preloadCoroutine = null;
+                }
+                if (_activeSwitchLoader != null)
+                {
+                    try { _activeSwitchLoader.Shutdown(); }
+                    catch (Exception) { }
+                    _activeSwitchLoader = null;
+                }
+                _activePreloadOp = null;
+                _preloadState = TransitionPreloadState.None;
+                Application.backgroundLoadingPriority = ThreadPriority.Low;
+            }
 
             try
             {
@@ -619,6 +759,8 @@ namespace TwilightReplay
                 {
                     if (App.instance != null && App.state != AppSate.Menu)
                     {
+                        if (App.state == AppSate.LoadLevel)
+                            App.state = AppSate.PlayLevel;
                         App.instance.PauseLeave(false);
                     }
 
@@ -771,7 +913,7 @@ namespace TwilightReplay
         /// </summary>
         public void StepFrames(int delta)
         {
-            if (!IsPlaying || _loadingSegment)
+            if (!IsPlaying || IsSeekLocked)
                 return;
             _isPaused = true;
             SeekGlobalFrame(GlobalFrameInt + delta);
@@ -782,7 +924,7 @@ namespace TwilightReplay
         /// </summary>
         public void SeekGlobalFrame(int globalFrame)
         {
-            if (!IsPlaying || _loadingSegment || _playbackSegments.Count == 0)
+            if (!IsPlaying || IsSeekLocked || _playbackSegments.Count == 0)
                 return;
 
             int maxGlobal = Math.Max(0, TotalGlobalFrames - 1);
@@ -802,7 +944,13 @@ namespace TwilightReplay
                 }
             }
 
-            if (targetIdx == _playbackPosIndex && _activePayload != null)
+            PlaybackSegmentSlot targetSlot = _playbackSegments[targetIdx];
+            bool targetIsTransition = _isMultiLevel
+                && targetIdx < _playbackSegments.Count - 1
+                && targetSlot.FrameCount > targetSlot.PlayableFrameCount
+                && targetLocal >= targetSlot.PlayableFrameCount;
+
+            if (targetIdx == _playbackPosIndex && _activePayload != null && Game.currentLevel != null && targetIsTransition == _inLevelTransition)
             {
                 bool debug = ReplayLog.IsDebugEnabled;
                 long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
@@ -815,14 +963,38 @@ namespace TwilightReplay
                 _lastPlayedFrameInt = targetLocal;
                 _lastLoadError = null;
                 _reachedPlaybackEnd = false;
+                _transitionFramesCompleted = false;
+                _waitingAtTransitionTail = false;
                 _forceApplyStateNextTick = true;
                 ForceRenderAllScopesImmediate();
+                if (_inLevelTransition)
+                    ApplyCurrentCameraImmediate();
 
                 if (debug)
                 {
                     ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
-                        "Perf[PlaySeek] mode=local globalFrame={0} localFrame={1} cost={2:F2}ms",
-                        clamped, targetLocal, ReplayLog.TicksToMs(Stopwatch.GetTimestamp() - tStart)));
+                        "Perf[PlaySeek] mode={0} globalFrame={1} localFrame={2} cost={3:F2}ms",
+                        _inLevelTransition ? "local-transition" : "local", clamped, targetLocal,
+                        ReplayLog.TicksToMs(Stopwatch.GetTimestamp() - tStart)));
+                }
+            }
+            else if (targetIsTransition && targetIdx == _playbackPosIndex && _activePayload != null && Game.currentLevel != null && !_inLevelTransition)
+            {
+                if (ReplayLog.IsDebugEnabled)
+                {
+                    ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                        "Play[SeekLevelTransition] globalFrame={0} targetSlot={1} targetLocal={2}",
+                        clamped, targetIdx, targetLocal));
+                }
+
+                // Complete the already-loaded level via vanilla CompleteLevel() without launching
+                // an uncancellable preload yet; if playback is unpaused, OnPreLateUpdate starts
+                // background preloading once scrubbing ends.
+                string err;
+                if (!EnterLevelTransition(targetIdx, targetLocal, false, out err))
+                {
+                    ReplayLog.Error("TwilightReplay: seek level transition failed: " + err);
+                    HandleInSessionLoadFailure(err);
                 }
             }
             else
@@ -830,8 +1002,8 @@ namespace TwilightReplay
                 if (ReplayLog.IsDebugEnabled)
                 {
                     ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
-                        "Play[SeekCrossSegment] globalFrame={0} targetSlot={1} targetLocal={2}",
-                        clamped, targetIdx, targetLocal));
+                        "Play[SeekCrossSegment] globalFrame={0} targetSlot={1} targetLocal={2} targetTransition={3}",
+                        clamped, targetIdx, targetLocal, targetIsTransition));
                 }
 
                 string err;
@@ -856,6 +1028,11 @@ namespace TwilightReplay
             long tAfterLoad = debug ? Stopwatch.GetTimestamp() : 0L;
 
             _loadingSegment = false;
+            _inLevelTransition = false;
+            _transitionFramesCompleted = false;
+            _waitingAtTransitionTail = false;
+            _preloadWorkshopFallback = false;
+            _skipNextDeltaAdvance = true;
             _lastLoadError = null;
             Physics.autoSimulation = false;
             Time.timeScale = 1f;
@@ -879,10 +1056,27 @@ namespace TwilightReplay
             _lastPlayedFrameInt = startFrame;
             _forceApplyStateNextTick = true;
 
+            PlaybackSegmentSlot curSlot = (_playbackPosIndex >= 0 && _playbackPosIndex < _playbackSegments.Count)
+                ? _playbackSegments[_playbackPosIndex]
+                : null;
+            bool startInTransition = _isMultiLevel
+                && curSlot != null
+                && _playbackPosIndex < _playbackSegments.Count - 1
+                && curSlot.FrameCount > curSlot.PlayableFrameCount
+                && startFrame >= curSlot.PlayableFrameCount;
+
+            if (startInTransition)
+            {
+                _inLevelTransition = true;
+                CompleteCurrentLevelForTransition();
+                ReleaseSceneFramesOnly();
+            }
+
             // Ensure persistent scopes (notably NetPlayer) flip isMaster=false immediately
             // so SetMaster(false) makes bodies kinematic before the first RenderState.
             SyncScopeMasterStates();
             ForceRenderAllScopesImmediate();
+            ApplyCurrentCameraImmediate();
 
             ResetPlaybackPerfWindow();
             if (debug)
@@ -923,29 +1117,116 @@ namespace TwilightReplay
             if (frameCount <= 0)
                 return;
 
-            if (!_isPaused && !_exitConfirmOpen)
-            {
-                double advance = (Time.unscaledDeltaTime * _playbackSpeed) / _fixedDeltaTime;
-                _localFrameCursor += advance;
+            bool canAdvance = !_isPaused && !_exitConfirmOpen && !IsTimelineScrubbing;
 
-                if (_localFrameCursor >= frameCount)
+            if (_skipNextDeltaAdvance)
+            {
+                _skipNextDeltaAdvance = false;
+                if (canAdvance && _inLevelTransition &&
+                    _preloadState == TransitionPreloadState.None && !_preloadWorkshopFallback &&
+                    _playbackPosIndex + 1 < _playbackSegments.Count)
                 {
-                    if (_isMultiLevel && _playbackPosIndex + 1 < _playbackSegments.Count)
+                    BeginTransitionPreload(_playbackPosIndex + 1);
+                }
+                canAdvance = false;
+            }
+
+            if (canAdvance)
+            {
+                if (_inLevelTransition)
+                {
+                    if (_preloadState == TransitionPreloadState.None && !_preloadWorkshopFallback &&
+                        _playbackPosIndex + 1 < _playbackSegments.Count)
                     {
-                        FlushPlaybackPerfWindow("segment-chain");
-                        string err;
-                        if (!LoadSegmentAtFrame(_playbackPosIndex + 1, 0, out err))
+                        BeginTransitionPreload(_playbackPosIndex + 1);
+                    }
+
+                    if (!_transitionFramesCompleted)
+                    {
+                        double advance = (Time.unscaledDeltaTime * _playbackSpeed) / _fixedDeltaTime;
+                        _localFrameCursor += advance;
+
+                        if (_localFrameCursor >= frameCount)
                         {
-                            ReplayLog.Error("TwilightReplay: failed to chain next segment: " + err);
+                            _localFrameCursor = Math.Max(0, frameCount - 1);
+                            _transitionFramesCompleted = true;
+
+                            if (_preloadWorkshopFallback)
+                            {
+                                _preloadWorkshopFallback = false;
+                                FlushPlaybackPerfWindow("segment-chain");
+                                string err;
+                                if (!LoadSegmentAtFrame(_playbackPosIndex + 1, 0, out err))
+                                {
+                                    ReplayLog.Error("TwilightReplay: failed to chain next segment: " + err);
+                                    HandleInSessionLoadFailure(err);
+                                }
+                                return;
+                            }
+
+                            if (_preloadState != TransitionPreloadState.ReadyToActivate)
+                                _waitingAtTransitionTail = true;
+                        }
+                    }
+                    else
+                    {
+                        if (_preloadWorkshopFallback)
+                        {
+                            _preloadWorkshopFallback = false;
+                            FlushPlaybackPerfWindow("segment-chain");
+                            string err;
+                            if (!LoadSegmentAtFrame(_playbackPosIndex + 1, 0, out err))
+                            {
+                                ReplayLog.Error("TwilightReplay: failed to chain next segment: " + err);
+                                HandleInSessionLoadFailure(err);
+                            }
+                            return;
+                        }
+
+                        _waitingAtTransitionTail = (_preloadState == TransitionPreloadState.Loading);
+                    }
+                }
+                else
+                {
+                    double advance = (Time.unscaledDeltaTime * _playbackSpeed) / _fixedDeltaTime;
+                    _localFrameCursor += advance;
+
+                    PlaybackSegmentSlot curSlot = (_playbackPosIndex >= 0 && _playbackPosIndex < _playbackSegments.Count)
+                        ? _playbackSegments[_playbackPosIndex]
+                        : null;
+                    bool hasNextSegment = _isMultiLevel && _playbackPosIndex + 1 < _playbackSegments.Count;
+
+                    if (hasNextSegment && curSlot != null && _localFrameCursor >= curSlot.PlayableFrameCount)
+                    {
+                        FlushPlaybackPerfWindow("level-transition");
+                        string err;
+                        if (!EnterLevelTransition(_playbackPosIndex, _localFrameCursor, true, out err))
+                        {
+                            ReplayLog.Error("TwilightReplay: failed to enter level transition: " + err);
                             HandleInSessionLoadFailure(err);
                         }
                         return;
                     }
-                    else
+
+                    if (_localFrameCursor >= frameCount)
                     {
-                        _localFrameCursor = Math.Max(0, frameCount - 1);
-                        _isPaused = true;
-                        _reachedPlaybackEnd = true;
+                        if (hasNextSegment)
+                        {
+                            FlushPlaybackPerfWindow("level-transition");
+                            string err;
+                            if (!EnterLevelTransition(_playbackPosIndex, _localFrameCursor, true, out err))
+                            {
+                                ReplayLog.Error("TwilightReplay: failed to enter level transition: " + err);
+                                HandleInSessionLoadFailure(err);
+                            }
+                            return;
+                        }
+                        else
+                        {
+                            _localFrameCursor = Math.Max(0, frameCount - 1);
+                            _isPaused = true;
+                            _reachedPlaybackEnd = true;
+                        }
                     }
                 }
             }
@@ -953,7 +1234,7 @@ namespace TwilightReplay
             int maxIdx = frameCount - 1;
             _localFrameInt = Mathf.Clamp((int)Math.Floor(_localFrameCursor), 0, maxIdx);
             _localFrameFrac = (float)(_localFrameCursor - _localFrameInt);
-            if (_localFrameInt >= maxIdx)
+            if (_localFrameInt >= maxIdx || _waitingAtTransitionTail)
                 _localFrameFrac = 0f;
 
             if (debug)
@@ -981,13 +1262,16 @@ namespace TwilightReplay
             if (scope is NetPlayer)
             {
                 _playerScopeMatchedThisTick = true;
-                if (_playerFrames != null && !_isPaused && !_exitConfirmOpen && !_forceApplyStateNextTick && _localFrameInt > _lastPlayedFrameInt)
+                if (_playerFrames != null && !_isPaused && !_exitConfirmOpen && !_waitingAtTransitionTail && !_forceApplyStateNextTick && _localFrameInt > _lastPlayedFrameInt)
                 {
                     scope.PlaybackEvents(_playerFrames, _lastPlayedFrameInt, _localFrameInt);
                 }
             }
             else
             {
+                if (_inLevelTransition)
+                    return;
+
                 NetFrames frames;
                 if (!_sceneFrames.TryGetValue(scope.netId, out frames) || frames == null)
                     return;
@@ -1120,12 +1404,18 @@ namespace TwilightReplay
             bool debug = ReplayLog.IsDebugEnabled;
             long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
 
+            ClearSubtitleLoadingProgress();
+
             // Release the previous segment before reading the next one so old and new
             // segment buffers never coexist on the 32-bit managed heap.
             ReleaseSegmentFrames();
             _activePayload = null;
             CurrentInputSnapshot = null;
             _lastLoadError = null;
+            _inLevelTransition = false;
+            _transitionFramesCompleted = false;
+            _waitingAtTransitionTail = false;
+            _preloadWorkshopFallback = false;
 
             PlaybackSegmentSlot slot = _playbackSegments[playbackPosIndex];
             SegmentPayload payload;
@@ -1140,7 +1430,14 @@ namespace TwilightReplay
             _reachedPlaybackEnd = false;
             _loadingSegment = true;
             _playerScopeMatchedThisTick = false;
-            int streamCount = BuildSegmentNetFrames(payload);
+
+            bool targetIsTransition = _isMultiLevel
+                && playbackPosIndex < _playbackSegments.Count - 1
+                && slot.FrameCount > slot.PlayableFrameCount
+                && localFrame >= slot.PlayableFrameCount;
+            int streamCount = targetIsTransition
+                ? BuildPlayerOnlyNetFrames(payload)
+                : BuildSegmentNetFrames(payload);
 
             if (debug)
             {
@@ -1164,11 +1461,654 @@ namespace TwilightReplay
             return true;
         }
 
+        /// <summary>
+        /// Enters the vanilla inter-level transition state for <paramref name="playbackPosIndex"/>
+        /// by calling <c>Game.currentLevel.CompleteLevel()</c> (<c>DisableOnExit.ExitingLevel</c>
+        /// and <c>NetScope.ExitingLevel</c>) directly inside the active level scene without loading
+        /// the Empty scene. Releases scene scope streams while preserving the current level's sky,
+        /// fog, lighting, clouds, persistent player, and camera takeover. When
+        /// <paramref name="startPreload"/> is true, concurrently preloads the next segment directly
+        /// on top of the completed level.
+        /// </summary>
+        private bool EnterLevelTransition(int playbackPosIndex, double targetLocalCursor, bool startPreload, out string error)
+        {
+            error = null;
+            if (_activeEntry == null || playbackPosIndex < 0 || playbackPosIndex >= _playbackSegments.Count)
+            {
+                error = "Invalid transition segment target.";
+                return false;
+            }
+            if (_activePayload == null || _playbackPosIndex != playbackPosIndex || Game.currentLevel == null)
+            {
+                error = "Current segment level is not loaded for transition.";
+                return false;
+            }
+
+            PlaybackSegmentSlot slot = _playbackSegments[playbackPosIndex];
+
+            // Keep _activePayload and _playerFrames; release heavy scene/dynamic scope streams.
+            ReleaseSceneFramesOnly();
+
+            if (!_inLevelTransition)
+            {
+                CompleteCurrentLevelForTransition();
+            }
+            else if (Game.instance != null)
+            {
+                Game.instance.state = GameState.LoadingLevel;
+            }
+
+            _inLevelTransition = true;
+            _loadingSegment = false;
+            _reachedPlaybackEnd = false;
+            _preloadWorkshopFallback = false;
+            _lastLoadError = null;
+            _skipNextDeltaAdvance = false;
+
+            Physics.autoSimulation = false;
+            Time.timeScale = 1f;
+            if (ReplayRecorder.instance != null)
+                ReplayRecorder.instance.state = ReplayRecorder.ReplayState.PlayForward;
+
+            Human human = Human.Localplayer;
+            if (human != null)
+            {
+                human.disableInput = true;
+                if (human.player != null && human.player.cameraController != null)
+                    _cameraController.Attach(human.player.cameraController);
+            }
+
+            int frameCount = GetEffectiveFrameCount();
+            int maxIdx = Math.Max(0, frameCount - 1);
+            bool hasTransitionFrames = slot.FrameCount > slot.PlayableFrameCount && frameCount > slot.PlayableFrameCount;
+
+            if (hasTransitionFrames)
+            {
+                if (targetLocalCursor >= frameCount)
+                {
+                    _localFrameCursor = maxIdx;
+                    _localFrameInt = maxIdx;
+                    _localFrameFrac = 0f;
+                    _transitionFramesCompleted = true;
+                    _waitingAtTransitionTail = startPreload;
+                }
+                else
+                {
+                    double clampedCursor = targetLocalCursor < slot.PlayableFrameCount
+                        ? slot.PlayableFrameCount
+                        : targetLocalCursor;
+                    if (clampedCursor > maxIdx)
+                        clampedCursor = maxIdx;
+                    _localFrameCursor = clampedCursor;
+                    _localFrameInt = Mathf.Clamp((int)Math.Floor(_localFrameCursor), 0, maxIdx);
+                    _localFrameFrac = _localFrameInt >= maxIdx ? 0f : (float)(_localFrameCursor - _localFrameInt);
+                    _transitionFramesCompleted = false;
+                    _waitingAtTransitionTail = false;
+                }
+            }
+            else
+            {
+                // Segment has 0 recorded transition frames; hold the last playable pose in the
+                // completed level scene while loading the next level.
+                _localFrameCursor = maxIdx;
+                _localFrameInt = maxIdx;
+                _localFrameFrac = 0f;
+                _transitionFramesCompleted = true;
+                _waitingAtTransitionTail = startPreload;
+            }
+
+            _lastPlayedFrameInt = _localFrameInt;
+            _forceApplyStateNextTick = true;
+
+            SyncScopeMasterStates();
+            ForceRenderAllScopesImmediate();
+            ApplyCurrentCameraImmediate();
+
+            if (ReplayLog.IsDebugEnabled)
+            {
+                ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                    "Play[EnterLevelTransition] seg={0} localFrame={1}/{2} playable={3} startPreload={4} tailWait={5}",
+                    slot.OriginalSegmentIndex, _localFrameInt, frameCount, slot.PlayableFrameCount, startPreload, _waitingAtTransitionTail));
+            }
+
+            if (startPreload && _playbackPosIndex + 1 < _playbackSegments.Count)
+            {
+                BeginTransitionPreload(_playbackPosIndex + 1);
+            }
+            else
+            {
+                ClearSubtitleLoadingProgress();
+            }
+
+            return true;
+        }
+
+        private static void CompleteCurrentLevelForTransition()
+        {
+            if (Game.currentLevel != null)
+            {
+                Game.currentLevel.CompleteLevel();
+            }
+            if (Game.instance != null)
+            {
+                Game.instance.state = GameState.LoadingLevel;
+            }
+        }
+
+        private void BeginTransitionPreload(int nextPlaybackPosIndex)
+        {
+            if (_preloadState != TransitionPreloadState.None || _preloadCoroutine != null)
+                return;
+            if (_activeEntry == null || nextPlaybackPosIndex < 0 || nextPlaybackPosIndex >= _playbackSegments.Count)
+                return;
+
+            PlaybackSegmentSlot nextSlot = _playbackSegments[nextPlaybackPosIndex];
+            string sceneName;
+            WorkshopItemSource nextLevelType;
+            bool isBundle;
+            if (!ResolvePreloadScene(nextSlot.Manifest, out sceneName, out nextLevelType, out isBundle))
+            {
+                if (isBundle)
+                {
+                    // Workshop asset bundles load synchronously via Game.LoadLevel; fall back at tail.
+                    _preloadWorkshopFallback = true;
+                    return;
+                }
+                HandleInSessionLoadFailure("Cannot resolve next level scene for segment " + nextSlot.OriginalSegmentIndex + ".");
+                return;
+            }
+
+            ShowSubtitleLoadingProgress();
+            _preloadState = TransitionPreloadState.Loading;
+            _preloadAbortToExit = false;
+            _pendingAbortReturnToMenu = false;
+            _preloadWorkshopFallback = false;
+            _preloadCoroutine = StartCoroutine(PreloadNextSegmentCoroutine(nextPlaybackPosIndex, nextSlot, sceneName, nextLevelType));
+        }
+
+        private static bool ResolvePreloadScene(SegmentManifest seg, out string sceneName, out WorkshopItemSource levelType, out bool isBundle)
+        {
+            sceneName = null;
+            levelType = WorkshopItemSource.BuiltIn;
+            isBundle = false;
+
+            if (seg == null || Game.instance == null)
+                return false;
+
+            levelType = (WorkshopItemSource)seg.levelType;
+            switch (levelType)
+            {
+                case WorkshopItemSource.Subscription:
+                case WorkshopItemSource.LocalWorkshop:
+                    isBundle = true;
+                    return false;
+
+                case WorkshopItemSource.EditorPick:
+                    if (Game.instance.editorPickLevels != null &&
+                        seg.levelNumber >= 0 &&
+                        seg.levelNumber < Game.instance.editorPickLevels.Length)
+                    {
+                        sceneName = Game.instance.editorPickLevels[seg.levelNumber];
+                    }
+                    return !string.IsNullOrEmpty(sceneName);
+
+                default:
+                    levelType = WorkshopItemSource.BuiltIn;
+                    int idx = Math.Max(0, seg.levelNumber);
+                    if (Game.instance.levels != null && idx < Game.instance.levels.Length)
+                    {
+                        sceneName = Game.instance.levels[idx];
+                    }
+                    return !string.IsNullOrEmpty(sceneName);
+            }
+        }
+
+        private static PayloadReadJob StartBackgroundPayloadRead(string filePath, SegmentManifest seg)
+        {
+            var job = new PayloadReadJob
+            {
+                FilePath = filePath,
+                Segment = seg
+            };
+
+            var worker = new System.Threading.Thread(() =>
+            {
+                long t0 = Stopwatch.GetTimestamp();
+                SegmentPayload payload;
+                string err;
+                bool ok = TwrFormat.TryReadSegmentPayload(job.FilePath, job.Segment, true, out payload, out err);
+                job.ReadMs = ReplayLog.TicksToMs(Stopwatch.GetTimestamp() - t0);
+                if (ok)
+                    job.Result = payload;
+                else
+                    job.Error = string.IsNullOrEmpty(err) ? "Failed to read next segment payload." : err;
+                job.Done = true;
+            })
+            {
+                IsBackground = true,
+                Name = "TwilightReplay.PayloadPreload"
+            };
+            worker.Start();
+            return job;
+        }
+
+        private IEnumerator PreloadNextSegmentCoroutine(
+            int nextPlaybackPosIndex,
+            PlaybackSegmentSlot nextSlot,
+            string sceneName,
+            WorkshopItemSource nextLevelType)
+        {
+            bool debug = ReplayLog.IsDebugEnabled;
+            long tPreloadStart = debug ? Stopwatch.GetTimestamp() : 0L;
+
+            // Keep background loading low priority while transition frames play smoothly.
+            Application.backgroundLoadingPriority = ThreadPriority.Low;
+
+            PayloadReadJob payloadJob = StartBackgroundPayloadRead(_activeEntry.FilePath, nextSlot.Manifest);
+
+            // Match vanilla Game.PassLevel's 1-frame yield after CompleteLevel() so DisableOnExit
+            // renders cleanly before LoadSceneAsync begins while payload decoding runs on the worker.
+            yield return null;
+
+            if (_preloadAbortToExit)
+            {
+                CompletePreloadAbortDrain();
+                yield break;
+            }
+
+            if (Game.instance != null)
+            {
+                Game.instance.state = GameState.LoadingLevel;
+            }
+
+            SwitchAssetBundle.LoadingCurrentScene switchLoader = SwitchAssetBundle.LoadSceneAsync(sceneName);
+            AsyncOperation sceneLoader = null;
+            if (switchLoader != null)
+            {
+                _activeSwitchLoader = switchLoader;
+                while (!_preloadAbortToExit &&
+                       switchLoader.mSceneLoader == null &&
+                       switchLoader.mActive &&
+                       switchLoader.mCurrentPhase != SwitchAssetBundle.LoadingScenePhase.kDone)
+                {
+                    bool done = switchLoader.isDone;
+                    if (switchLoader.mSceneLoader != null)
+                    {
+                        switchLoader.mSceneLoader.allowSceneActivation = false;
+                        break;
+                    }
+                    if (done)
+                        break;
+                    yield return null;
+                }
+                sceneLoader = switchLoader.mSceneLoader;
+            }
+            else
+            {
+                sceneLoader = SceneManager.LoadSceneAsync(sceneName, LoadSceneMode.Single);
+                if (sceneLoader != null)
+                    sceneLoader.allowSceneActivation = false;
+            }
+
+            _activePreloadOp = sceneLoader;
+
+            if (_preloadAbortToExit)
+            {
+                if (sceneLoader != null)
+                {
+                    Application.backgroundLoadingPriority = ThreadPriority.High;
+                    sceneLoader.allowSceneActivation = true;
+                    while (!sceneLoader.isDone)
+                        yield return null;
+                }
+                if (switchLoader != null)
+                {
+                    try { switchLoader.Shutdown(); }
+                    catch (Exception) { }
+                }
+                Application.backgroundLoadingPriority = ThreadPriority.Low;
+                CompletePreloadAbortDrain();
+                yield break;
+            }
+
+            if (sceneLoader == null)
+            {
+                if (switchLoader != null)
+                {
+                    try { switchLoader.Shutdown(); }
+                    catch (Exception) { }
+                }
+                _activeSwitchLoader = null;
+                _activePreloadOp = null;
+                _preloadState = TransitionPreloadState.None;
+                _preloadCoroutine = null;
+                _waitingAtTransitionTail = false;
+                ClearSubtitleLoadingProgress();
+                HandleInSessionLoadFailure("Failed to start async load for scene '" + sceneName + "'.");
+                yield break;
+            }
+
+            // Phase 1: stream next scene up to 0.9 ready and decode payload concurrently.
+            bool priorityBumped = false;
+            while (!_preloadAbortToExit)
+            {
+                if (!priorityBumped && _waitingAtTransitionTail)
+                {
+                    priorityBumped = true;
+                    Application.backgroundLoadingPriority = ThreadPriority.High;
+                }
+
+                bool sceneReady = sceneLoader.progress >= 0.9f || sceneLoader.isDone;
+                if (sceneReady && payloadJob.Done)
+                    break;
+                yield return null;
+            }
+
+            if (_preloadAbortToExit)
+            {
+                Application.backgroundLoadingPriority = ThreadPriority.High;
+                sceneLoader.allowSceneActivation = true;
+                while (!sceneLoader.isDone)
+                    yield return null;
+                if (switchLoader != null)
+                {
+                    try { switchLoader.Shutdown(); }
+                    catch (Exception) { }
+                }
+                Application.backgroundLoadingPriority = ThreadPriority.Low;
+                CompletePreloadAbortDrain();
+                yield break;
+            }
+
+            if (!string.IsNullOrEmpty(payloadJob.Error) || payloadJob.Result == null)
+            {
+                // Drain the already-queued async scene load so Unity's SceneManager stays unblocked,
+                // then clean up the half-activated scene via AfterUnload() and report the load error.
+                string readError = string.IsNullOrEmpty(payloadJob.Error)
+                    ? "Failed to read next segment payload."
+                    : payloadJob.Error;
+                ReplayLog.Error("TwilightReplay: background payload read failed: " + readError);
+
+                Application.backgroundLoadingPriority = ThreadPriority.High;
+                sceneLoader.allowSceneActivation = true;
+                while (!sceneLoader.isDone)
+                    yield return null;
+                if (switchLoader != null)
+                {
+                    try { switchLoader.Shutdown(); }
+                    catch (Exception) { }
+                }
+                Application.backgroundLoadingPriority = ThreadPriority.Low;
+
+                _activePreloadOp = null;
+                _activeSwitchLoader = null;
+                _preloadState = TransitionPreloadState.None;
+                _preloadCoroutine = null;
+                _inLevelTransition = false;
+                _waitingAtTransitionTail = false;
+                ClearSubtitleLoadingProgress();
+
+                if (Game.instance != null)
+                    Game.instance.AfterUnload();
+                HandleInSessionLoadFailure(readError);
+                yield break;
+            }
+
+            if (debug)
+            {
+                double readyMs = ReplayLog.TicksToMs(Stopwatch.GetTimestamp() - tPreloadStart);
+                ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                    "Perf[PlayPreloadReady] nextSeg={0} scene={1} tailWait={2} | ready={3:F1}ms bgRead={4:F2}ms",
+                    nextSlot.OriginalSegmentIndex, sceneName, _waitingAtTransitionTail, readyMs, payloadJob.ReadMs));
+            }
+
+            // Phase 2: hold activation until all recorded transition frames finish and playback is unpaused.
+            _preloadState = TransitionPreloadState.ReadyToActivate;
+            while (!_preloadAbortToExit)
+            {
+                if (_transitionFramesCompleted && !_isPaused && !_exitConfirmOpen && !IsTimelineScrubbing)
+                    break;
+                yield return null;
+            }
+
+            if (_preloadAbortToExit)
+            {
+                Application.backgroundLoadingPriority = ThreadPriority.High;
+                sceneLoader.allowSceneActivation = true;
+                while (!sceneLoader.isDone)
+                    yield return null;
+                if (switchLoader != null)
+                {
+                    try { switchLoader.Shutdown(); }
+                    catch (Exception) { }
+                }
+                Application.backgroundLoadingPriority = ThreadPriority.Low;
+                CompletePreloadAbortDrain();
+                yield break;
+            }
+
+            // Phase 3: activate the preloaded next level and hand off cleanly to Game.AfterLoad -> OnGameAfterLoad.
+            long tActivateStart = debug ? Stopwatch.GetTimestamp() : 0L;
+            _preloadState = TransitionPreloadState.Activating;
+            _loadingSegment = true;
+            _waitingAtTransitionTail = false;
+
+            ReleaseSegmentFrames();
+            _activePayload = null;
+            CurrentInputSnapshot = null;
+
+            _playbackPosIndex = nextPlaybackPosIndex;
+            _pendingStartLocalFrame = 0;
+            _inLevelTransition = false;
+            _transitionFramesCompleted = false;
+            _reachedPlaybackEnd = false;
+            _playerScopeMatchedThisTick = false;
+
+            Game game = Game.instance;
+            if (game != null)
+            {
+                game.BeforeLoad();
+                game.state = GameState.LoadingLevel;
+                game.currentLevelType = nextLevelType;
+                game.workshopLevel = null;
+                game.workshopLevelIsCustom = false;
+                game.HasSceneLoaded = false;
+            }
+            if (App.instance != null)
+                App.instance.SuspendDeltasForLoad();
+            App.state = AppSate.LoadLevel;
+            Physics.autoSimulation = false;
+            NetStream.DiscardPools();
+
+            Application.backgroundLoadingPriority = ThreadPriority.High;
+            sceneLoader.allowSceneActivation = true;
+            while (!sceneLoader.isDone || (game != null && !game.HasSceneLoaded && !_preloadAbortToExit))
+            {
+                yield return null;
+            }
+
+            if (switchLoader != null)
+            {
+                try { switchLoader.Shutdown(); }
+                catch (Exception) { }
+            }
+            Application.backgroundLoadingPriority = ThreadPriority.Low;
+
+            _activePreloadOp = null;
+            _activeSwitchLoader = null;
+
+            if (_preloadAbortToExit)
+            {
+                SignalManager.EndReset();
+                if (App.instance != null)
+                    App.instance.ResumeDeltasAfterLoad();
+                CompletePreloadAbortDrain();
+                yield break;
+            }
+
+            if (SubtitleManager.instance != null)
+            {
+                SubtitleManager.instance.SetProgress(ScriptLocalization.TUTORIAL.LOADING, 1f, 1f);
+                _showedSubtitleLoading = false;
+            }
+
+            if (game == null || Game.currentLevel == null)
+            {
+                SignalManager.EndReset();
+                if (App.instance != null)
+                    App.instance.ResumeDeltasAfterLoad();
+                App.state = AppSate.PlayLevel;
+                _preloadState = TransitionPreloadState.None;
+                _preloadCoroutine = null;
+                HandleInSessionLoadFailure("Loaded level scene has no active Level component.");
+                yield break;
+            }
+
+            game.currentLevelNumber = nextSlot.Manifest.levelNumber;
+
+            // Discard pools BEFORE allocating NetStream tracks for the new segment, then invoke AfterLoad.
+            NetStream.DiscardPools();
+            _activePayload = payloadJob.Result;
+            int streamCount = BuildSegmentNetFrames(_activePayload);
+
+            if (debug)
+            {
+                _perfSceneLoadStartTs = tActivateStart;
+                double heapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
+                ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                    "Perf[PlayActivateSeg] seg={0} level={1} frames={2} sceneScopes={3} streams={4} | bgRead={5:F2}ms heap={6:F1}MB",
+                    nextSlot.OriginalSegmentIndex, nextSlot.Manifest.levelKey ?? "?",
+                    _activePayload != null && _activePayload.Frames != null ? _activePayload.Frames.Count : 0,
+                    _sceneFrames.Count, streamCount, payloadJob.ReadMs, heapMb));
+            }
+
+            game.FixAssetBundleImport(false);
+            game.AfterLoad(0, 0);
+
+            if (MenuSystem.instance != null)
+                MenuSystem.instance.ExitMenus();
+            if (App.instance != null)
+                App.instance.ResumeDeltasAfterLoad();
+            if (MenuCameraEffects.instance != null)
+                MenuCameraEffects.FadeOut(1f);
+            App.state = AppSate.PlayLevel;
+
+            _preloadState = TransitionPreloadState.None;
+            _preloadCoroutine = null;
+        }
+
+        private void CompletePreloadAbortDrain()
+        {
+            bool returnToMenu = _pendingAbortReturnToMenu;
+            _preloadAbortToExit = false;
+            _pendingAbortReturnToMenu = false;
+            _preloadState = TransitionPreloadState.None;
+            _preloadCoroutine = null;
+            _activePreloadOp = null;
+            _activeSwitchLoader = null;
+
+            ClearSubtitleLoadingProgress();
+
+            try
+            {
+                if (returnToMenu)
+                {
+                    if (App.instance != null && App.state != AppSate.Menu)
+                    {
+                        if (App.state == AppSate.LoadLevel)
+                            App.state = AppSate.PlayLevel;
+                        App.instance.PauseLeave(false);
+                    }
+
+                    if (!ResetLocalPlayerState())
+                    {
+                        Human human = Human.Localplayer;
+                        if (human != null)
+                        {
+                            human.disableInput = false;
+                            RagdollPoseUtil.ApplyUnderwaterState(human, 0);
+                        }
+                        SyncScopeMasterStates();
+                    }
+                }
+                else
+                {
+                    Human human = Human.Localplayer;
+                    if (human != null)
+                    {
+                        human.disableInput = false;
+                        RagdollPoseUtil.ApplyUnderwaterState(human, 0);
+                    }
+                    SyncScopeMasterStates();
+                }
+            }
+            finally
+            {
+                _drainingPreloadForExit = false;
+                Physics.autoSimulation = true;
+            }
+        }
+
+        private void ShowSubtitleLoadingProgress()
+        {
+            if (SubtitleManager.instance != null)
+            {
+                SubtitleManager.instance.SetProgress(ScriptLocalization.TUTORIAL.LOADING);
+                _showedSubtitleLoading = true;
+            }
+        }
+
+        private void ClearSubtitleLoadingProgress()
+        {
+            if (_showedSubtitleLoading && SubtitleManager.instance != null)
+            {
+                SubtitleManager.instance.ClearProgress();
+            }
+            _showedSubtitleLoading = false;
+        }
+
+        private int BuildPlayerOnlyNetFrames(SegmentPayload payload)
+        {
+            ReleaseSegmentFrames();
+            _playerFrames = new NetFrames();
+
+            if (payload == null)
+                return 0;
+
+            int streamCount = 0;
+            if (payload.EventTracks != null)
+            {
+                for (int t = 0; t < payload.EventTracks.Count; t++)
+                {
+                    ScopeEventTrack track = payload.EventTracks[t];
+                    if (track == null || track.Kind != ScopeKind.Player || track.Events == null || track.Events.Count == 0)
+                        continue;
+
+                    for (int e = 0; e < track.Events.Count; e++)
+                    {
+                        ScopeEventRecord ev = track.Events[e];
+                        if (ev == null || ev.EventBitLength <= 0 || ev.EventBytes == null || ev.EventBytes.Length == 0)
+                            continue;
+
+                        NetStream eventStream = NetStream.AllocStream(ev.EventBytes, -1, 0, false, false);
+                        _playerFrames.PushEvents(ev.FrameIndex, eventStream);
+                        streamCount++;
+                    }
+                }
+            }
+
+            payload.ScopeTracks = null;
+            payload.EventTracks = null;
+            return streamCount;
+        }
+
         private void HandleInSessionLoadFailure(string err)
         {
             _loadingSegment = false;
+            _waitingAtTransitionTail = false;
             _isPaused = true;
             _lastLoadError = string.IsNullOrEmpty(err) ? "Unknown error." : err;
+            ClearSubtitleLoadingProgress();
             Physics.autoSimulation = false;
             _hudVisible = true;
         }
@@ -1364,6 +2304,11 @@ namespace TwilightReplay
             ReleaseNetFrames(_playerFrames);
             _playerFrames = null;
 
+            ReleaseSceneFramesOnly();
+        }
+
+        private void ReleaseSceneFramesOnly()
+        {
             foreach (KeyValuePair<uint, NetFrames> kv in _sceneFrames)
             {
                 ReleaseNetFrames(kv.Value);
@@ -1423,6 +2368,8 @@ namespace TwilightReplay
                         _playerScopeMatchedThisTick = true;
                         continue;
                     }
+                    if (_inLevelTransition)
+                        continue;
                     NetFrames frames;
                     if (!_sceneFrames.TryGetValue(scope.netId, out frames) || frames == null)
                         continue;
@@ -1444,6 +2391,27 @@ namespace TwilightReplay
                     RagdollPoseUtil.ApplyUnderwaterState(human, _localFrameFrac < 0.5f ? f0.UnderwaterState : f1.UnderwaterState);
                 }
             }
+        }
+
+        private void ApplyCurrentCameraImmediate()
+        {
+            if (_activePayload == null || _activePayload.Frames == null || _activePayload.Frames.Count == 0)
+                return;
+
+            Human human = Human.Localplayer;
+            if (human == null)
+                return;
+
+            int maxIdx = Math.Max(0, GetEffectiveFrameCount() - 1);
+            int idx0 = Mathf.Clamp(_localFrameInt, 0, maxIdx);
+            int idx1 = Mathf.Clamp(idx0 + 1, 0, maxIdx);
+            ReplayFrame f0 = _activePayload.Frames[idx0];
+            ReplayFrame f1 = _activePayload.Frames[idx1];
+
+            if (!_cameraController.IsAttached && human.player != null && human.player.cameraController != null)
+                _cameraController.Attach(human.player.cameraController);
+
+            _cameraController.UpdateCamera(human, f0.Camera, f1.Camera, _localFrameFrac, PointerOverHud, _exitConfirmOpen);
         }
 
         private int GetEffectiveFrameCount()
@@ -1557,7 +2525,7 @@ namespace TwilightReplay
             }
             else
             {
-                bool isInTransition = slot.FrameCount > slot.PlayableFrameCount && _localFrameInt >= slot.PlayableFrameCount;
+                bool isInTransition = _inLevelTransition || (slot.FrameCount > slot.PlayableFrameCount && _localFrameInt >= slot.PlayableFrameCount);
                 bool isFinalCompleted = _reachedPlaybackEnd && (_playbackPosIndex == _playbackSegments.Count - 1);
 
                 if (isInTransition || isFinalCompleted)
@@ -1617,7 +2585,7 @@ namespace TwilightReplay
             if (_loadingSegment || displayState == GameState.LoadingLevel)
                 return null;
 
-            bool isInTransition = activeSlot.FrameCount > activeSlot.PlayableFrameCount && _localFrameInt >= activeSlot.PlayableFrameCount;
+            bool isInTransition = _inLevelTransition || (activeSlot.FrameCount > activeSlot.PlayableFrameCount && _localFrameInt >= activeSlot.PlayableFrameCount);
             bool isFinalCompleted = _reachedPlaybackEnd && (_playbackPosIndex == _playbackSegments.Count - 1);
             if (isInTransition || isFinalCompleted)
                 return null;

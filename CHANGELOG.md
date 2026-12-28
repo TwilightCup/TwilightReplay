@@ -18,4 +18,5 @@ This file contains user-facing release notes for TwilightReplay. Only changes th
   - Fixed `TwilightInputOverlay` not showing held mouse buttons during replay playback while the character is spawning, unconscious, or playing dead.
   - Added `HSRTimer` Wake Up Time synchronization during replay playback (respecting the viewer's `OnlyRecordFirstWakeUpTime` setting).
   - Fixed 1-frame timing and Wake Up Time synchronization offsets during replay recording and playback so per-frame segment time, level-end time, and wake-up time match live `HSRTimer` display.
+  - Added vanilla-faithful inter-level transition playback for multi-level replays (`Level.CompleteLevel` / `DisableOnExit` without loading `"Empty"`), with concurrent background next-level preloading, tail-frame waiting when loading takes longer than recording, and vanilla loading indicator synchronization.
 - **Contributors:** _To be filled from PRs merged into dev._
