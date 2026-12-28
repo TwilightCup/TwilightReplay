@@ -25,6 +25,8 @@ namespace TwilightReplay
         private const float FilterBarMaxHeight = 46f;
         private const float FilterBarFallbackSlotHeight = 54f;
         private const float FilterBarPreferredWidth = 363f;
+        private const float OverlayMinHeight = 80f;
+        private const float OverlayFallbackBottomClearance = 72f;
 
         private static readonly FieldInfo BoundLevelField =
             typeof(LevelSelectMenu2).GetField("boundLevel", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -45,7 +47,6 @@ namespace TwilightReplay
             public RectTransform ListContent;
             public TextMeshProUGUI EmptyLabel;
             public string LastLevelKey;
-            public float DesiredHeight = 48f;
             public bool Dirty = true;
         }
 
@@ -53,6 +54,7 @@ namespace TwilightReplay
         private readonly List<int> _staleIds = new List<int>();
         private readonly Vector3[] _targetCorners = new Vector3[4];
         private readonly Vector3[] _legendCorners = new Vector3[4];
+        private readonly Vector3[] _auxCorners = new Vector3[4];
 
         private bool _replaysMenuInjected;
         private float _nextScanTime;
@@ -327,7 +329,7 @@ namespace TwilightReplay
             ScrollRect scroll = UiUtil.CreateVerticalScrollView(
                 "ReplayScroll",
                 root.transform,
-                new Color(0f, 0f, 0f, 0.22f),
+                new Color(0f, 0f, 0f, 0.40f),
                 4f,
                 new RectOffset(6, 6, 6, 6),
                 out content);
@@ -482,9 +484,8 @@ namespace TwilightReplay
             Vector3 tr = parentRt.InverseTransformPoint(_targetCorners[2]);
 
             float width = Mathf.Max(180f, tr.x - bl.x);
-            float fullHeight = Mathf.Max(80f, tr.y - bl.y);
-            float maxHeight = Mathf.Clamp(fullHeight * 0.48f, 110f, 260f);
-            float height = Mathf.Min(st.DesiredHeight, maxHeight);
+            float fullHeight = Mathf.Max(OverlayMinHeight, tr.y - bl.y);
+            float height = ResolveOverlayMaxHeight(st, target, targetRt, parentRt, bl.y, tr.y, fullHeight);
 
             st.OverlayRt.localPosition = new Vector3((bl.x + tr.x) * 0.5f, tr.y, 0f);
             st.OverlayRt.sizeDelta = new Vector2(width, height);
@@ -503,6 +504,135 @@ namespace TwilightReplay
                 st.FilterBarRt.sizeDelta = new Vector2(barWidth, barHeight);
                 st.FilterBarRoot.transform.SetAsLastSibling();
             }
+        }
+
+        private float ResolveOverlayMaxHeight(
+            HookState st,
+            GameObject target,
+            RectTransform targetRt,
+            RectTransform parentRt,
+            float previewBottomY,
+            float previewTopY,
+            float fullHeight)
+        {
+            LevelSelectMenu2 lsm2 = st.Menu;
+            float bottomLimitY = previewBottomY;
+            bool foundBottomObstacle = false;
+
+            if (lsm2 != null && target == lsm2.levelImage)
+            {
+                float nameBottomY = previewBottomY;
+                bool hasNameBounds = false;
+
+                if (lsm2.levelName != null && lsm2.levelName.gameObject.activeInHierarchy)
+                {
+                    RectTransform nameRt = lsm2.levelName.rectTransform;
+                    if (nameRt != null)
+                    {
+                        float labelBottomY;
+                        float labelTopY;
+                        GetVerticalBounds(nameRt, parentRt, out labelBottomY, out labelTopY);
+                        if (labelTopY > previewBottomY && labelTopY < previewTopY - 40f)
+                        {
+                            nameBottomY = labelBottomY;
+                            hasNameBounds = true;
+                            bottomLimitY = labelTopY;
+                            foundBottomObstacle = true;
+                        }
+
+                        // Include the title bar container if levelName sits inside a bottom strip under levelImage.
+                        var nameParentRt = nameRt.parent as RectTransform;
+                        if (nameParentRt != null &&
+                            nameParentRt != targetRt &&
+                            nameParentRt != parentRt &&
+                            nameParentRt.IsChildOf(target.transform))
+                        {
+                            float pBottomY;
+                            float pTopY;
+                            GetVerticalBounds(nameParentRt, parentRt, out pBottomY, out pTopY);
+                            float pHeight = pTopY - pBottomY;
+                            if (pHeight > 0f &&
+                                pHeight < fullHeight * 0.45f &&
+                                pTopY > previewBottomY &&
+                                pTopY < previewTopY - 40f &&
+                                (!foundBottomObstacle || pTopY > bottomLimitY))
+                            {
+                                bottomLimitY = pTopY;
+                                foundBottomObstacle = true;
+                            }
+                        }
+                    }
+                }
+
+                // Also detect a bottom title-bar Graphic that is a sibling of levelName under levelImage.
+                Transform thumbTransform = lsm2.levelThumbnail != null ? lsm2.levelThumbnail.transform : null;
+                for (int i = 0; i < target.transform.childCount; i++)
+                {
+                    Transform child = target.transform.GetChild(i);
+                    if (child == null || !child.gameObject.activeInHierarchy)
+                        continue;
+                    if (child.gameObject == st.OverlayRoot || child.gameObject == st.FilterBarRoot)
+                        continue;
+                    if (thumbTransform != null && child == thumbTransform)
+                        continue;
+                    if (child.GetComponent<Graphic>() == null)
+                        continue;
+
+                    var childRt = child as RectTransform;
+                    if (childRt == null)
+                        continue;
+
+                    float cBottomY;
+                    float cTopY;
+                    GetVerticalBounds(childRt, parentRt, out cBottomY, out cTopY);
+                    float cHeight = cTopY - cBottomY;
+                    if (cHeight > 0f &&
+                        cHeight < fullHeight * 0.35f &&
+                        cBottomY <= previewBottomY + 12f &&
+                        cTopY > previewBottomY &&
+                        cTopY < previewTopY - 40f &&
+                        (!hasNameBounds || cTopY >= nameBottomY) &&
+                        (!foundBottomObstacle || cTopY > bottomLimitY))
+                    {
+                        bottomLimitY = cTopY;
+                        foundBottomObstacle = true;
+                    }
+                }
+
+                // Avoid overlapping levelSpecialDescription when it is displayed in the lower half.
+                if (lsm2.levelSpecialDescription != null &&
+                    lsm2.levelSpecialDescription.gameObject.activeInHierarchy &&
+                    !string.IsNullOrEmpty(lsm2.levelSpecialDescription.text))
+                {
+                    RectTransform specRt = lsm2.levelSpecialDescription.rectTransform;
+                    if (specRt != null)
+                    {
+                        float sBottomY;
+                        float sTopY;
+                        GetVerticalBounds(specRt, parentRt, out sBottomY, out sTopY);
+                        if (sTopY > previewBottomY &&
+                            sTopY < previewBottomY + fullHeight * 0.45f &&
+                            sTopY < previewTopY - 40f &&
+                            (!foundBottomObstacle || sTopY > bottomLimitY))
+                        {
+                            bottomLimitY = sTopY;
+                            foundBottomObstacle = true;
+                        }
+                    }
+                }
+            }
+
+            if (foundBottomObstacle)
+                return Mathf.Max(OverlayMinHeight, previewTopY - bottomLimitY);
+
+            return Mathf.Max(OverlayMinHeight, fullHeight - OverlayFallbackBottomClearance);
+        }
+
+        private void GetVerticalBounds(RectTransform rt, RectTransform parentRt, out float bottomY, out float topY)
+        {
+            rt.GetWorldCorners(_auxCorners);
+            bottomY = parentRt.InverseTransformPoint(_auxCorners[0]).y;
+            topY = parentRt.InverseTransformPoint(_auxCorners[1]).y;
         }
 
         private float ResolveFilterBarSlotHeight(RectTransform parentRt, float previewBottomY)
@@ -587,12 +717,10 @@ namespace TwilightReplay
                 st.EmptyLabel.gameObject.SetActive(true);
                 st.EmptyLabel.text = loc.Get("OVERLAY_EMPTY");
                 UiUtil.EnsureFontForText(st.EmptyLabel);
-                st.DesiredHeight = 48f;
                 return;
             }
 
             st.EmptyLabel.gameObject.SetActive(false);
-            st.DesiredHeight = 12f + items.Count * 36f + (items.Count - 1) * 4f;
             int validRank = 0;
             for (int i = 0; i < items.Count; i++)
             {

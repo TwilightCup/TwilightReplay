@@ -13,9 +13,9 @@ Part of the [TwilightReplay Specification](README.md). Covers **R7**.
     - Overlays a semi-transparent, scrollable uGUI **Single-Level Replays
       Panel** directly over the large level preview area (`levelImage` for
       Campaign / EditorPicks / SubscribedWorkshop; `LevelDescriptionPanel` for
-      LocalWorkshop), anchored cleanly (e.g., right/bottom portion of the
-      preview card with a collapse/expand toggle if desired so the thumbnail
-      stays readable).
+      LocalWorkshop), anchored to the top of the preview area and always
+      filling down to just above the bottom level name bar (including when
+      empty) so it never overlaps the level name.
     - Automatically refreshes whenever `boundLevel` changes (`BindLevel` /
       `SelectItem` / `Rebind`).
     - Displays local single-level replays mapped to that level, showing
