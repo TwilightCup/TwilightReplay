@@ -613,7 +613,8 @@ namespace TwilightReplay
             Color backgroundColor,
             float spacing,
             RectOffset padding,
-            out RectTransform content)
+            out RectTransform content,
+            bool smoothScroll = false)
         {
             GameObject root = NewUiObject(name, parent);
             var bg = root.AddComponent<RawImage>();
@@ -621,7 +622,9 @@ namespace TwilightReplay
             bg.color = backgroundColor;
             bg.raycastTarget = true;
 
-            var scroll = root.AddComponent<ScrollRect>();
+            ScrollRect scroll = smoothScroll
+                ? (ScrollRect)root.AddComponent<SmoothScrollRect>()
+                : root.AddComponent<ScrollRect>();
             scroll.horizontal = false;
             scroll.vertical = true;
             scroll.movementType = ScrollRect.MovementType.Clamped;
@@ -738,6 +741,111 @@ namespace TwilightReplay
                 if (es != null && es.currentSelectedGameObject == gameObject && !es.alreadySelecting)
                     es.SetSelectedGameObject(null);
             }
+        }
+    }
+
+    /// <summary>
+    /// <see cref="ScrollRect"/> subclass that smoothly interpolates mouse-wheel
+    /// vertical scrolling while preserving native drag-and-inertia behavior.
+    /// </summary>
+    internal sealed class SmoothScrollRect : ScrollRect
+    {
+        public float SmoothSpeed = 16f;
+
+        private bool _hasTarget;
+        private float _targetY;
+
+        public void ResetToTop()
+        {
+            _hasTarget = false;
+            _targetY = 0f;
+            StopMovement();
+            if (content != null)
+            {
+                Vector2 pos = content.anchoredPosition;
+                pos.y = 0f;
+                content.anchoredPosition = pos;
+            }
+        }
+
+        protected override void OnDisable()
+        {
+            _hasTarget = false;
+            base.OnDisable();
+        }
+
+        public override void OnBeginDrag(PointerEventData eventData)
+        {
+            _hasTarget = false;
+            base.OnBeginDrag(eventData);
+        }
+
+        public override void OnScroll(PointerEventData data)
+        {
+            if (!IsActive() || content == null)
+                return;
+
+            float maxY = GetMaxScrollY();
+            if (maxY <= 0.5f)
+            {
+                _hasTarget = false;
+                return;
+            }
+
+            if (!_hasTarget)
+                _targetY = content.anchoredPosition.y;
+
+            float deltaY = data.scrollDelta.y;
+            if (Mathf.Abs(deltaY) < 0.0001f)
+                deltaY = -data.scrollDelta.x;
+
+            _targetY = Mathf.Clamp(_targetY - deltaY * scrollSensitivity, 0f, maxY);
+            _hasTarget = true;
+            StopMovement();
+        }
+
+        private void Update()
+        {
+            if (!_hasTarget || content == null)
+                return;
+
+            float maxY = GetMaxScrollY();
+            if (maxY <= 0.5f)
+            {
+                _hasTarget = false;
+                Vector2 resetPos = content.anchoredPosition;
+                if (Mathf.Abs(resetPos.y) > 0.01f)
+                {
+                    resetPos.y = 0f;
+                    content.anchoredPosition = resetPos;
+                }
+                return;
+            }
+
+            _targetY = Mathf.Clamp(_targetY, 0f, maxY);
+            Vector2 pos = content.anchoredPosition;
+            float dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+            float t = 1f - Mathf.Exp(-SmoothSpeed * dt);
+            float nextY = Mathf.Lerp(pos.y, _targetY, t);
+
+            if (Mathf.Abs(_targetY - nextY) < 0.25f)
+            {
+                nextY = _targetY;
+                _hasTarget = false;
+            }
+
+            pos.y = nextY;
+            content.anchoredPosition = pos;
+        }
+
+        private float GetMaxScrollY()
+        {
+            if (content == null)
+                return 0f;
+            RectTransform vp = viewport != null ? viewport : GetComponent<RectTransform>();
+            if (vp == null)
+                return 0f;
+            return Mathf.Max(0f, content.rect.height - vp.rect.height);
         }
     }
 }

@@ -49,6 +49,7 @@ namespace TwilightReplay
             public RectTransform FilterBarRt;
             public TextMeshProUGUI TagFilterLabel;
             public TextMeshProUGUI SortLabel;
+            public SmoothScrollRect Scroll;
             public RectTransform ListContent;
             public TextMeshProUGUI EmptyLabel;
             public string LastLevelKey;
@@ -339,7 +340,9 @@ namespace TwilightReplay
                 new Color(0f, 0f, 0f, 0.40f),
                 OverlayListSpacing,
                 new RectOffset(listPad, listPad, listPad, listPad),
-                out content);
+                out content,
+                true);
+            scroll.scrollSensitivity = 80f;
             UiUtil.Stretch(scroll.GetComponent<RectTransform>());
 
             TextMeshProUGUI emptyLabel = UiUtil.CreateLabel(
@@ -402,6 +405,7 @@ namespace TwilightReplay
             st.FilterBarRt = filterBarRt;
             st.TagFilterLabel = tagLabel;
             st.SortLabel = sortLabel;
+            st.Scroll = scroll as SmoothScrollRect;
             st.ListContent = content;
             st.EmptyLabel = emptyLabel;
         }
@@ -452,6 +456,8 @@ namespace TwilightReplay
             {
                 st.LastLevelKey = levelKey;
                 st.Dirty = true;
+                if (st.Scroll != null)
+                    st.Scroll.ResetToTop();
             }
 
             if (!st.OverlayRoot.activeSelf || (st.FilterBarRoot != null && !st.FilterBarRoot.activeSelf))
