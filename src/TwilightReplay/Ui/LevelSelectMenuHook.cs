@@ -27,6 +27,11 @@ namespace TwilightReplay
         private const float FilterBarPreferredWidth = 363f;
         private const float OverlayMinHeight = 80f;
         private const float OverlayFallbackBottomClearance = 72f;
+        private const int OverlayVisibleRowCount = 8;
+        private const float OverlayListPadding = 8f;
+        private const float OverlayListSpacing = 6f;
+        private const float OverlayMinRowHeight = 36f;
+        private const float OverlayMaxRowHeight = 60f;
 
         private static readonly FieldInfo BoundLevelField =
             typeof(LevelSelectMenu2).GetField("boundLevel", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -47,6 +52,7 @@ namespace TwilightReplay
             public RectTransform ListContent;
             public TextMeshProUGUI EmptyLabel;
             public string LastLevelKey;
+            public float RowHeight = 52f;
             public bool Dirty = true;
         }
 
@@ -326,12 +332,13 @@ namespace TwilightReplay
 
             // Scrollable replay rows container matching ReplaysMenu styling
             RectTransform content;
+            int listPad = Mathf.RoundToInt(OverlayListPadding);
             ScrollRect scroll = UiUtil.CreateVerticalScrollView(
                 "ReplayScroll",
                 root.transform,
                 new Color(0f, 0f, 0f, 0.40f),
-                4f,
-                new RectOffset(6, 6, 6, 6),
+                OverlayListSpacing,
+                new RectOffset(listPad, listPad, listPad, listPad),
                 out content);
             UiUtil.Stretch(scroll.GetComponent<RectTransform>());
 
@@ -339,12 +346,12 @@ namespace TwilightReplay
                 "EmptyLabel",
                 content,
                 LocalizationService.Instance.Get("OVERLAY_EMPTY"),
-                16f,
+                24f,
                 new Color(1f, 1f, 1f, 0.72f),
                 TextAlignmentOptions.Center);
             var emptyLe = emptyLabel.gameObject.AddComponent<LayoutElement>();
-            emptyLe.minHeight = 36f;
-            emptyLe.preferredHeight = 36f;
+            emptyLe.minHeight = st.RowHeight;
+            emptyLe.preferredHeight = st.RowHeight;
             emptyLe.flexibleHeight = 0f;
 
             // Tag filter and Sort mode buttons anchored below the bottom-left of the preview image
@@ -454,14 +461,13 @@ namespace TwilightReplay
             }
 
             ReplayBrowseFilter.PollSelectedTags();
+            PositionOverlayOverTarget(st, target);
 
             if (st.Dirty)
             {
                 st.Dirty = false;
                 RebuildOverlayList(st, levelKey);
             }
-
-            PositionOverlayOverTarget(st, target);
         }
 
         private static void SetOverlayActive(HookState st, bool active)
@@ -491,6 +497,13 @@ namespace TwilightReplay
             st.OverlayRt.sizeDelta = new Vector2(width, height);
             st.OverlayRoot.transform.SetAsLastSibling();
 
+            float rowHeight = ComputeOverlayRowHeight(height);
+            if (Mathf.Abs(rowHeight - st.RowHeight) > 0.5f)
+            {
+                st.RowHeight = rowHeight;
+                ApplyRowHeight(st, rowHeight);
+            }
+
             if (st.FilterBarRt != null && st.FilterBarRoot != null && st.FilterBarRoot)
             {
                 float availableSlot = ResolveFilterBarSlotHeight(parentRt, bl.y);
@@ -503,6 +516,32 @@ namespace TwilightReplay
                 st.FilterBarRt.localPosition = new Vector3(bl.x, bl.y - topGap, 0f);
                 st.FilterBarRt.sizeDelta = new Vector2(barWidth, barHeight);
                 st.FilterBarRoot.transform.SetAsLastSibling();
+            }
+        }
+
+        private static float ComputeOverlayRowHeight(float overlayHeight)
+        {
+            float verticalChrome = OverlayListPadding * 2f + (OverlayVisibleRowCount - 1) * OverlayListSpacing;
+            float computed = Mathf.Floor((overlayHeight - verticalChrome) / OverlayVisibleRowCount);
+            return Mathf.Clamp(computed, OverlayMinRowHeight, OverlayMaxRowHeight);
+        }
+
+        private static void ApplyRowHeight(HookState st, float rowHeight)
+        {
+            if (st.ListContent == null || !st.ListContent)
+                return;
+
+            for (int i = 0; i < st.ListContent.childCount; i++)
+            {
+                Transform child = st.ListContent.GetChild(i);
+                if (child == null)
+                    continue;
+                LayoutElement le = child.GetComponent<LayoutElement>();
+                if (le != null)
+                {
+                    le.minHeight = rowHeight;
+                    le.preferredHeight = rowHeight;
+                }
             }
         }
 
@@ -726,7 +765,7 @@ namespace TwilightReplay
             {
                 ReplayProjectedItem item = items[i];
                 int rank = item.IsValid ? ++validRank : 0;
-                AddOverlayRow(st.ListContent, item, rank);
+                AddOverlayRow(st.ListContent, item, rank, st.RowHeight);
             }
         }
 
@@ -745,7 +784,7 @@ namespace TwilightReplay
             }
         }
 
-        private static void AddOverlayRow(RectTransform content, ReplayProjectedItem item, int rank)
+        private static void AddOverlayRow(RectTransform content, ReplayProjectedItem item, int rank, float rowHeight)
         {
             string timeStr = TwrFormat.FormatDurationMs(item.DisplayDurationMs);
             string runner = !string.IsNullOrEmpty(item.PlayerName) ? item.PlayerName : "Player";
@@ -760,7 +799,7 @@ namespace TwilightReplay
                 "ReplayRow",
                 content,
                 "",
-                16f,
+                24f,
                 bg,
                 Color.black,
                 out lbl,
@@ -777,33 +816,37 @@ namespace TwilightReplay
                 btn.targetGraphic.CrossFadeColor(bg, 0f, true, true);
 
             var le = btn.gameObject.AddComponent<LayoutElement>();
-            le.minHeight = 36f;
-            le.preferredHeight = 36f;
+            le.minHeight = rowHeight;
+            le.preferredHeight = rowHeight;
             le.flexibleHeight = 0f;
 
             var rowLayout = btn.gameObject.AddComponent<HorizontalLayoutGroup>();
-            rowLayout.padding = new RectOffset(10, 10, 2, 2);
-            rowLayout.spacing = 8f;
+            rowLayout.padding = new RectOffset(14, 14, 3, 3);
+            rowLayout.spacing = 12f;
             rowLayout.childAlignment = TextAnchor.MiddleLeft;
             rowLayout.childForceExpandWidth = false;
             rowLayout.childForceExpandHeight = true;
 
             string rankStr = rank > 0 ? "#" + rank : "";
-            TextMeshProUGUI rankText = UiUtil.CreateLabel("Rank", btn.transform, rankStr, 16f,
+            TextMeshProUGUI rankText = UiUtil.CreateLabel("Rank", btn.transform, rankStr, 24f,
                 Color.black, TextAlignmentOptions.Left, true);
-            rankText.gameObject.AddComponent<LayoutElement>().preferredWidth = 44f;
+            rankText.enableWordWrapping = false;
+            rankText.gameObject.AddComponent<LayoutElement>().preferredWidth = 66f;
 
-            TextMeshProUGUI runnerText = UiUtil.CreateLabel("Runner", btn.transform, runner, 18f,
+            TextMeshProUGUI runnerText = UiUtil.CreateLabel("Runner", btn.transform, runner, 27f,
                 Color.black, TextAlignmentOptions.Left, true);
+            runnerText.enableWordWrapping = false;
             runnerText.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
-            TextMeshProUGUI timeText = UiUtil.CreateLabel("Time", btn.transform, timeStr, 18f,
+            TextMeshProUGUI timeText = UiUtil.CreateLabel("Time", btn.transform, timeStr, 27f,
                 Color.black, TextAlignmentOptions.Right, true);
-            timeText.gameObject.AddComponent<LayoutElement>().preferredWidth = 104f;
+            timeText.enableWordWrapping = false;
+            timeText.gameObject.AddComponent<LayoutElement>().preferredWidth = 156f;
 
-            TextMeshProUGUI tagText = UiUtil.CreateLabel("Tag", btn.transform, tag, 16f,
+            TextMeshProUGUI tagText = UiUtil.CreateLabel("Tag", btn.transform, tag, 24f,
                 Color.black, TextAlignmentOptions.Right, true);
-            tagText.gameObject.AddComponent<LayoutElement>().preferredWidth = 88f;
+            tagText.enableWordWrapping = false;
+            tagText.gameObject.AddComponent<LayoutElement>().preferredWidth = 132f;
 
             ReplayProjectedItem captured = item;
             btn.onClick.AddListener(() =>
