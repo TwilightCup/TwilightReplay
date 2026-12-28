@@ -412,6 +412,7 @@ namespace TwilightReplay
             Navigation nav = btn.navigation;
             nav.mode = Navigation.Mode.None;
             btn.navigation = nav;
+            go.AddComponent<NonStickyButtonHandler>();
 
             label = CreateLabel("Label", go.transform, text, fontSize, textColor, alignment, bold);
             Stretch(label.rectTransform, 8f, 2f, 8f, 2f);
@@ -777,7 +778,33 @@ namespace TwilightReplay
         public override void OnBeginDrag(PointerEventData eventData)
         {
             _hasTarget = false;
+            ClearChildSelection();
             base.OnBeginDrag(eventData);
+        }
+
+        public override void OnEndDrag(PointerEventData eventData)
+        {
+            base.OnEndDrag(eventData);
+            ClearChildSelection();
+        }
+
+        private void ClearChildSelection()
+        {
+            if (content == null)
+                return;
+
+            EventSystem es = EventSystem.current;
+            if (es == null || es.alreadySelecting)
+                return;
+
+            GameObject selected = es.currentSelectedGameObject;
+            if (selected != null && selected.transform.IsChildOf(content))
+            {
+                MenuSystem ms = MenuSystem.instance;
+                if (ms != null && ms.activeMenu != null && ms.activeMenu.lastFocusedElement == selected)
+                    ms.activeMenu.lastFocusedElement = null;
+                es.SetSelectedGameObject(null);
+            }
         }
 
         public override void OnScroll(PointerEventData data)
