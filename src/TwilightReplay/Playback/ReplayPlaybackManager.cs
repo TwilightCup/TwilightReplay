@@ -1445,11 +1445,12 @@ namespace TwilightReplay
                 double readMs = ReplayLog.TicksToMs(tAfterRead - tStart);
                 double buildMs = ReplayLog.TicksToMs(tAfterBuild - tAfterRead);
                 double heapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
+                int wakeUpCount = slot.Manifest.wakeUps != null ? slot.Manifest.wakeUps.Count : 0;
                 ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
-                    "Perf[PlayLoadSeg] seg={0} level={1} targetFrame={2} frames={3} sceneScopes={4} streams={5} | read={6:F2}ms buildNetFrames={7:F2}ms heap={8:F1}MB",
+                    "Perf[PlayLoadSeg] seg={0} level={1} targetFrame={2} frames={3} wakeUps={4} sceneScopes={5} streams={6} | read={7:F2}ms buildNetFrames={8:F2}ms heap={9:F1}MB",
                     slot.OriginalSegmentIndex, slot.Manifest.levelKey ?? "?", localFrame,
                     payload != null && payload.Frames != null ? payload.Frames.Count : 0,
-                    _sceneFrames.Count, streamCount, readMs, buildMs, heapMb));
+                    wakeUpCount, _sceneFrames.Count, streamCount, readMs, buildMs, heapMb));
                 _perfSceneLoadStartTs = tAfterBuild;
             }
 
@@ -1975,11 +1976,12 @@ namespace TwilightReplay
             {
                 _perfSceneLoadStartTs = tActivateStart;
                 double heapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
+                int wakeUpCount = nextSlot.Manifest.wakeUps != null ? nextSlot.Manifest.wakeUps.Count : 0;
                 ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
-                    "Perf[PlayActivateSeg] seg={0} level={1} frames={2} sceneScopes={3} streams={4} | bgRead={5:F2}ms heap={6:F1}MB",
+                    "Perf[PlayActivateSeg] seg={0} level={1} frames={2} wakeUps={3} sceneScopes={4} streams={5} | bgRead={6:F2}ms heap={7:F1}MB",
                     nextSlot.OriginalSegmentIndex, nextSlot.Manifest.levelKey ?? "?",
                     _activePayload != null && _activePayload.Frames != null ? _activePayload.Frames.Count : 0,
-                    _sceneFrames.Count, streamCount, payloadJob.ReadMs, heapMb));
+                    wakeUpCount, _sceneFrames.Count, streamCount, payloadJob.ReadMs, heapMb));
             }
 
             game.FixAssetBundleImport(false);

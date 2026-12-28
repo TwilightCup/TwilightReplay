@@ -330,9 +330,10 @@ namespace TwilightReplay
             if (ReplayLog.IsDebugEnabled)
             {
                 ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
-                    "Rec[SegmentEnd] level={0} dur={1} frames={2} valid={3} ilPb={4} mlPb={5} rawScope={6:F1}KB",
+                    "Rec[SegmentEnd] level={0} dur={1} frames={2} wakeUps={3} valid={4} ilPb={5} mlPb={6} rawScope={7:F1}KB",
                     m.levelKey, TwrFormat.FormatDurationMs(m.segmentDurationMs), m.playableFrameCount,
-                    m.isValid, seg.WasIlPb, seg.WasMlPrefixPb, _perfSegmentScopeBytes / 1024.0));
+                    m.wakeUps != null ? m.wakeUps.Count : 0, m.isValid, seg.WasIlPb, seg.WasMlPrefixPb,
+                    _perfSegmentScopeBytes / 1024.0));
             }
             ResetPerfWindow(false);
 
@@ -427,12 +428,7 @@ namespace TwilightReplay
             if (timerRestarted && rs != null)
             {
                 WakeUpRecord last = seg.WakeUps.Count > 0 ? seg.WakeUps[seg.WakeUps.Count - 1] : null;
-                if (last != null && last.wakeFrame < 0)
-                {
-                    // Restart an unfinished measurement in place (e.g. checkpoint reload while still spawning).
-                    last.startFrame = frameIndex;
-                }
-                else
+                if (last == null || last.wakeFrame >= 0)
                 {
                     seg.WakeUps.Add(new WakeUpRecord
                     {
@@ -440,6 +436,9 @@ namespace TwilightReplay
                         wakeFrame = -1
                     });
                 }
+                // If an unfinished measurement is already open (wakeFrame < 0), keep its
+                // original startFrame so playback continues clearing Wake Up Time across
+                // back-to-back respawns/reloads, while updating ActiveWakeStartTicks below.
                 seg.ActiveWakeStartTicks = rs.WakeUpMeasureStartTicks;
                 seg.ActiveWakeStartPause = rs.WakeUpMeasureStartPause;
                 seg.ActiveWakeTrackedByTimer = true;
@@ -452,11 +451,7 @@ namespace TwilightReplay
                 WakeUpRecord last = seg.WakeUps.Count > 0 ? seg.WakeUps[seg.WakeUps.Count - 1] : null;
                 if (last == null || last.wakeFrame >= 0 || !seg.ActiveWakeTrackedByTimer)
                 {
-                    if (last != null && last.wakeFrame < 0)
-                    {
-                        last.startFrame = frameIndex;
-                    }
-                    else
+                    if (last == null || last.wakeFrame >= 0)
                     {
                         seg.WakeUps.Add(new WakeUpRecord
                         {
@@ -510,7 +505,8 @@ namespace TwilightReplay
             }
             else
             {
-                current.wakeTicks = Math.Max(0, frameIndex - current.startFrame + 1);
+                long startFrame = unchecked((long)seg.ActiveWakeStartTicks);
+                current.wakeTicks = Math.Max(0L, frameIndex - startFrame + 1L);
                 current.wakePauseMs = 0L;
             }
         }
