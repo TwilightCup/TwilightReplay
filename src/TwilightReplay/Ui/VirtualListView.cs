@@ -51,6 +51,8 @@ namespace TwilightReplay
         private float _lastViewportHeight = -1f;
         private bool _lastScrollbarVisible;
         private bool _initialized;
+        private int _pendingEnsureIndex = -1;
+        private bool _pendingEnsureSmooth;
 
         public int ItemCount { get { return _itemCount; } }
 
@@ -150,6 +152,7 @@ namespace TwilightReplay
         public void SetItemCount(int itemCount, bool resetScroll, bool rebindAllVisible = true)
         {
             _itemCount = Mathf.Max(0, itemCount);
+            _pendingEnsureIndex = -1;
             UpdateContentHeight();
 
             if (resetScroll)
@@ -229,6 +232,55 @@ namespace TwilightReplay
         }
 
         /// <summary>
+        /// Ensures the row at <paramref name="index"/> is fully visible within the viewport,
+        /// scrolling smoothly when <paramref name="smooth"/> is true or snapping immediately otherwise.
+        /// Defers until the first valid viewport layout pass if viewport height is not yet resolved.
+        /// </summary>
+        public void EnsureItemVisible(int index, bool smooth = true)
+        {
+            if (!_initialized || _content == null || _itemCount <= 0)
+                return;
+
+            int clampedIndex = Mathf.Clamp(index, 0, _itemCount - 1);
+            float vpHeight = GetViewportHeight();
+            if (vpHeight <= 1f)
+            {
+                _pendingEnsureIndex = clampedIndex;
+                _pendingEnsureSmooth = smooth;
+                return;
+            }
+
+            _pendingEnsureIndex = -1;
+
+            float contentHeight = ComputeContentHeight();
+            float maxY = Mathf.Max(0f, contentHeight - vpHeight);
+            if (maxY <= 0.5f)
+            {
+                ScrollToYInternal(0f, smooth);
+                return;
+            }
+
+            float stride = GetStride();
+            float itemTop = _padTop + clampedIndex * stride;
+            float itemBottom = itemTop + _rowHeight;
+
+            float currentY = GetEffectiveScrollY();
+            float visibleTop = currentY + _padTop;
+            float visibleBottom = currentY + vpHeight - _padBottom;
+
+            float targetY;
+            if (itemTop < visibleTop)
+                targetY = itemTop - _padTop;
+            else if (itemBottom > visibleBottom)
+                targetY = itemBottom + _padBottom - vpHeight;
+            else
+                return;
+
+            targetY = Mathf.Clamp(targetY, 0f, maxY);
+            ScrollToYInternal(targetY, smooth);
+        }
+
+        /// <summary>
         /// Runs a staggered reveal animation over the currently visible viewport range only.
         /// Buffer rows outside the visible range are snapped to rest immediately.
         /// </summary>
@@ -300,6 +352,14 @@ namespace TwilightReplay
                 ClampScrollY();
                 UpdateVisibleRows(false);
                 NotifyScrollbarLayoutIfChanged();
+            }
+
+            if (_pendingEnsureIndex >= 0 && vpHeight > 1f)
+            {
+                int idx = _pendingEnsureIndex;
+                bool smooth = _pendingEnsureSmooth;
+                _pendingEnsureIndex = -1;
+                EnsureItemVisible(idx, smooth);
             }
         }
 
@@ -510,6 +570,30 @@ namespace TwilightReplay
             float clampedY = Mathf.Clamp(pos.y, 0f, maxY);
             if (Mathf.Abs(clampedY - pos.y) > 0.01f)
                 SetScrollYImmediate(clampedY);
+        }
+
+        private float GetEffectiveScrollY()
+        {
+            SmoothScrollRect smooth = _scrollRect as SmoothScrollRect;
+            if (smooth != null)
+                return smooth.EffectiveScrollY;
+            return _content != null ? _content.anchoredPosition.y : 0f;
+        }
+
+        private void ScrollToYInternal(float y, bool smooth)
+        {
+            if (smooth)
+            {
+                SmoothScrollRect smoothScroll = _scrollRect as SmoothScrollRect;
+                if (smoothScroll != null)
+                {
+                    smoothScroll.SmoothScrollToY(y);
+                    return;
+                }
+            }
+
+            SetScrollYImmediate(y);
+            UpdateVisibleRows(false);
         }
 
         private void SetScrollYImmediate(float y)

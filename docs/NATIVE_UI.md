@@ -80,3 +80,25 @@ Part of the [TwilightReplay Specification](README.md). Covers **R7**.
         - **Open Folder** (opens the replays directory in the OS file manager)
         - **Refresh** (rescans `.twr` files on disk)
         - **Back** (returns to `LevelSelectMenu2`)
+  - **Keyboard Navigation**:
+    - Supports Arrow keys, `WASD`, and Vim-style `HJKL` (`Up`/`W`/`K`,
+      `Down`/`S`/`J`, `Left`/`A`/`H`, `Right`/`D`/`L`) with hold-to-repeat on
+      vertical movement and automatic smooth scroll-into-view for both
+      virtualized lists.
+    - Entering `ReplaysMenu` focuses the left category sidebar by default with
+      no item selected in the replay list.
+    - Moving up/down in the left sidebar switches categories (skipping section
+      headers and empty notices) without auto-selecting the first replay.
+    - Pressing right moves focus into the active category's replay list and
+      selects the first replay — or restores the temporarily remembered last
+      selected replay if focus previously returned to the sidebar without
+      switching categories or changing filters/sort/library (no-op when the
+      category is empty); pressing up/down moves selection across replays;
+      pressing `Enter` or `Space` launches playback for the selected replay
+      (unless delete confirmation is open).
+    - Pressing left from the replay list returns focus to the left sidebar,
+      temporarily remembers the last selected replay index, and deselects the
+      replay list item.
+    - Mouse clicks synchronize focus between sidebar and replay list, and
+      keyboard navigation is suspended while text input, the dev console
+      (`Shell`), or `HSRTimer`'s settings panel is open.

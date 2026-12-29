@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace TwilightReplay
@@ -34,20 +35,36 @@ namespace TwilightReplay
         private const float RevealStaggerDelay = 0.032f;
         private const int RevealMaxStaggerSteps = 18;
         private const float MenuOpenRevealDelay = 0.10f;
+        private const float NavRepeatInitialDelay = 0.35f;
+        private const float NavRepeatInterval = 0.07f;
+        private const float FocusBarWidth = 4f;
+
+        private enum FocusPane
+        {
+            Sidebar,
+            ReplayList
+        }
 
         private bool _built;
         private bool _subscribed;
 
         // Current view state
+        private FocusPane _focusPane = FocusPane.Sidebar;
         private bool _viewingSingleLevel;
         private ReplayBrowseCategory _activeCategory = ReplayBrowseCategory.AnyPercent;
         private string _activeLevelKey;
         private List<ReplayProjectedItem> _currentItems = new List<ReplayProjectedItem>();
         private int[] _currentRanks = new int[0];
         private int _selectedIndex = -1;
+        private int _rememberedReplayIndex = -1;
         private float _lastClickTime = -10f;
         private int _lastClickedIndex = -1;
         private bool _confirmDeleteOpen;
+
+        // Keyboard navigation repeat and focus-entry guard state
+        private int _focusFrame = -1;
+        private int _repeatVerticalDir;
+        private float _nextVerticalRepeatTime;
 
         // Cached UI references
         private TextMeshProUGUI _tagFilterLabel;
@@ -90,6 +107,7 @@ namespace TwilightReplay
             public TextMeshProUGUI HeaderLabel;
             public Button Button;
             public TextMeshProUGUI ButtonLabel;
+            public RawImage FocusIndicator;
             public int BoundIndex = -1;
         }
 
@@ -101,6 +119,7 @@ namespace TwilightReplay
             public TextMeshProUGUI Time;
             public TextMeshProUGUI Tag;
             public TextMeshProUGUI Date;
+            public RawImage FocusIndicator;
             public int BoundIndex = -1;
         }
 
@@ -124,17 +143,26 @@ namespace TwilightReplay
         {
             base.OnGotFocus();
             BuildOnce();
-            _confirmDeleteOpen = false;
+            CloseDeleteConfirmation();
+            _focusPane = FocusPane.Sidebar;
+            _selectedIndex = -1;
+            _rememberedReplayIndex = -1;
+            _focusFrame = Time.frameCount;
+            ResetVerticalRepeat();
+            ClearEventSystemSelection();
             ReplayLibrary.Instance.Refresh();
             Subscribe();
-            RebuildAll(MenuOpenRevealDelay, _selectedIndex <= 0);
+            RebuildAll(MenuOpenRevealDelay, true);
+            EnsureActiveSidebarVisible(false);
         }
 
         public override void OnLostFocus()
         {
             base.OnLostFocus();
             Unsubscribe();
-            _confirmDeleteOpen = false;
+            CloseDeleteConfirmation();
+            _rememberedReplayIndex = -1;
+            ResetVerticalRepeat();
         }
 
         private void OnDestroy()
@@ -146,7 +174,10 @@ namespace TwilightReplay
         {
             base.Update();
             if (_built && _subscribed)
+            {
                 ReplayBrowseFilter.PollSelectedTags();
+                PollKeyboardNavigation();
+            }
         }
 
         public override void OnTansitionedIn()
@@ -187,6 +218,7 @@ namespace TwilightReplay
 
         private void OnLibraryChanged()
         {
+            _rememberedReplayIndex = -1;
             if (!_built || !gameObject.activeInHierarchy)
                 return;
             RebuildAll(0f, false);
@@ -194,8 +226,9 @@ namespace TwilightReplay
 
         private void OnFilterChanged()
         {
-            _selectedIndex = -1;
-            _confirmDeleteOpen = false;
+            CloseDeleteConfirmation();
+            _rememberedReplayIndex = -1;
+            _selectedIndex = _focusPane == FocusPane.ReplayList ? 0 : -1;
             if (!_built || !gameObject.activeInHierarchy)
                 return;
             RefreshFilterButtons();
@@ -466,7 +499,7 @@ namespace TwilightReplay
             _cancelDeleteBtn.gameObject.AddComponent<LayoutElement>().preferredWidth = 100f;
             _cancelDeleteBtn.onClick.AddListener(() =>
             {
-                _confirmDeleteOpen = false;
+                CloseDeleteConfirmation();
                 UpdateActionBar();
             });
 
@@ -484,12 +517,14 @@ namespace TwilightReplay
         private void RebuildAll(float initialRevealDelay = 0f, bool resetScroll = false)
         {
             RefreshFilterButtons();
-            RebuildCategorySidebar(false);
-            RebuildReplayList(initialRevealDelay, resetScroll);
+            bool categoryReset = RebuildCategorySidebar(false);
+            RebuildReplayList(initialRevealDelay, resetScroll || categoryReset);
+            if (categoryReset)
+                EnsureActiveSidebarVisible(false);
             UpdateActionBar();
         }
 
-        private void RebuildCategorySidebar(bool resetScroll = false)
+        private bool RebuildCategorySidebar(bool resetScroll = false)
         {
             _sidebarEntries.Clear();
 
@@ -540,8 +575,12 @@ namespace TwilightReplay
                 }
             }
 
+            bool categoryReset = EnsureActiveSidebarSelectionValid();
+
             if (_sidebarView != null)
                 _sidebarView.SetItemCount(_sidebarEntries.Count, resetScroll, true);
+
+            return categoryReset;
         }
 
         private VirtualRowSlot CreateSidebarRowSlot(Transform parent, int poolIdx)
@@ -571,12 +610,14 @@ namespace TwilightReplay
                 true,
                 false);
             UiUtil.Stretch(btn.GetComponent<RectTransform>());
+            RawImage focusIndicator = CreateFocusAccentBar(btn.transform);
 
             var view = new SidebarRowView
             {
                 HeaderLabel = headerLbl,
                 Button = btn,
-                ButtonLabel = btnLbl
+                ButtonLabel = btnLbl,
+                FocusIndicator = focusIndicator
             };
             btn.onClick.AddListener(() =>
             {
@@ -608,6 +649,8 @@ namespace TwilightReplay
 
             if (isTextOnly)
             {
+                if (view.FocusIndicator != null)
+                    view.FocusIndicator.gameObject.SetActive(false);
                 view.Button.gameObject.SetActive(false);
                 view.HeaderLabel.gameObject.SetActive(true);
                 if (entry.Kind == SidebarEntryKind.Header)
@@ -629,7 +672,7 @@ namespace TwilightReplay
                 view.Button.gameObject.SetActive(true);
                 view.ButtonLabel.text = entry.Label ?? "";
                 UiUtil.EnsureFontForText(view.ButtonLabel);
-                UiUtil.ApplyNativeButtonState(view.Button, view.ButtonLabel, IsSidebarEntryActive(entry), true);
+                ApplySidebarButtonState(view, IsSidebarEntryActive(entry), _focusPane == FocusPane.Sidebar, true);
             }
         }
 
@@ -643,30 +686,90 @@ namespace TwilightReplay
             return false;
         }
 
+        private static bool IsSidebarEntrySelectable(SidebarEntry entry)
+        {
+            return entry.Kind == SidebarEntryKind.MultiCategory || entry.Kind == SidebarEntryKind.SingleLevel;
+        }
+
+        private bool EnsureActiveSidebarSelectionValid()
+        {
+            if (FindActiveSidebarIndex() >= 0)
+                return false;
+
+            _viewingSingleLevel = false;
+            _activeCategory = ReplayBrowseCategory.AnyPercent;
+            _activeLevelKey = null;
+            _focusPane = FocusPane.Sidebar;
+            _selectedIndex = -1;
+            _rememberedReplayIndex = -1;
+            CloseDeleteConfirmation();
+            return true;
+        }
+
+        private int FindActiveSidebarIndex()
+        {
+            for (int i = 0; i < _sidebarEntries.Count; i++)
+            {
+                if (IsSidebarEntryActive(_sidebarEntries[i]))
+                    return i;
+            }
+            return -1;
+        }
+
+        private int FindFirstSelectableSidebarIndex()
+        {
+            for (int i = 0; i < _sidebarEntries.Count; i++)
+            {
+                if (IsSidebarEntrySelectable(_sidebarEntries[i]))
+                    return i;
+            }
+            return -1;
+        }
+
         private void OnSidebarClicked(int index)
+        {
+            SelectSidebarEntry(index, false);
+        }
+
+        private void SelectSidebarEntry(int index, bool scrollIntoView)
         {
             if (index < 0 || index >= _sidebarEntries.Count)
                 return;
             SidebarEntry entry = _sidebarEntries[index];
+            if (!IsSidebarEntrySelectable(entry))
+                return;
+
+            bool categoryChanged = !IsSidebarEntryActive(entry);
             if (entry.Kind == SidebarEntryKind.MultiCategory)
             {
                 _viewingSingleLevel = false;
                 _activeCategory = entry.Category;
             }
-            else if (entry.Kind == SidebarEntryKind.SingleLevel)
+            else
             {
                 _viewingSingleLevel = true;
                 _activeLevelKey = entry.LevelKey;
             }
-            else
-            {
-                return;
-            }
 
-            _confirmDeleteOpen = false;
+            CloseDeleteConfirmation();
+            int prevSelected = _selectedIndex;
+            if (categoryChanged)
+                _rememberedReplayIndex = -1;
+            else if (_focusPane == FocusPane.ReplayList && prevSelected >= 0)
+                _rememberedReplayIndex = prevSelected;
+
+            _focusPane = FocusPane.Sidebar;
             _selectedIndex = -1;
+
             UpdateSidebarHighlights();
-            RebuildReplayList(0f, true);
+            if (scrollIntoView)
+                EnsureSidebarIndexVisible(index, true);
+
+            if (categoryChanged)
+                RebuildReplayList(0f, true);
+            else if (prevSelected >= 0)
+                UpdateSingleRowHighlight(prevSelected, false);
+
             UpdateActionBar();
         }
 
@@ -674,18 +777,59 @@ namespace TwilightReplay
         {
             if (_sidebarView == null)
                 return;
+            bool sidebarFocused = _focusPane == FocusPane.Sidebar;
             _sidebarView.ForEachActiveSlot((slot, idx) =>
             {
                 if (idx < 0 || idx >= _sidebarEntries.Count)
                     return;
                 SidebarEntry entry = _sidebarEntries[idx];
-                if (entry.Kind != SidebarEntryKind.MultiCategory && entry.Kind != SidebarEntryKind.SingleLevel)
+                if (!IsSidebarEntrySelectable(entry))
                     return;
                 var view = slot.View as SidebarRowView;
                 if (view == null || view.Button == null)
                     return;
-                UiUtil.ApplyNativeButtonState(view.Button, view.ButtonLabel, IsSidebarEntryActive(entry), false);
+                ApplySidebarButtonState(view, IsSidebarEntryActive(entry), sidebarFocused, false);
             });
+        }
+
+        private void ApplySidebarButtonState(SidebarRowView view, bool active, bool focused, bool instant)
+        {
+            if (view == null || view.Button == null)
+                return;
+
+            if (view.FocusIndicator != null)
+                view.FocusIndicator.gameObject.SetActive(active && focused);
+
+            if (!active)
+            {
+                UiUtil.ApplyNativeButtonState(view.Button, view.ButtonLabel, false, instant);
+                return;
+            }
+
+            if (focused)
+            {
+                UiUtil.ApplyNativeButtonState(view.Button, view.ButtonLabel, true, instant);
+                return;
+            }
+
+            // Keep the active category recognizable while visually yielding focus to the replay list.
+            const float fadeDuration = 0.14f;
+            Color targetBg = new Color(0f, 0f, 0f, 0.38f);
+            Color targetFg = new Color(1f, 1f, 1f, 0.85f);
+
+            ColorBlock colors = view.Button.colors;
+            colors.normalColor = targetBg;
+            colors.highlightedColor = new Color(0f, 0f, 0f, 0.56f);
+            colors.pressedColor = new Color(0f, 0f, 0f, 0.72f);
+            colors.disabledColor = new Color(0f, 0f, 0f, 0.22f);
+            colors.colorMultiplier = 1f;
+            colors.fadeDuration = fadeDuration;
+            view.Button.colors = colors;
+
+            if (instant && view.Button.targetGraphic != null && view.Button.targetGraphic.isActiveAndEnabled)
+                view.Button.targetGraphic.CrossFadeColor(targetBg, 0f, true, true);
+
+            ApplyLabelColor(view.ButtonLabel, targetFg, fadeDuration, instant);
         }
 
         private void RebuildReplayList(float initialRevealDelay = 0f, bool resetScroll = false)
@@ -710,6 +854,11 @@ namespace TwilightReplay
             if (count == 0)
             {
                 _selectedIndex = -1;
+                if (_focusPane == FocusPane.ReplayList)
+                {
+                    _focusPane = FocusPane.Sidebar;
+                    UpdateSidebarHighlights();
+                }
                 if (_listView != null)
                     _listView.SetItemCount(0, resetScroll);
                 _emptyListText.gameObject.SetActive(true);
@@ -718,12 +867,23 @@ namespace TwilightReplay
             }
 
             _emptyListText.gameObject.SetActive(false);
-            if (_selectedIndex < 0 || _selectedIndex >= count)
-                _selectedIndex = 0;
+            if (_focusPane == FocusPane.ReplayList)
+            {
+                if (_selectedIndex < 0)
+                    _selectedIndex = 0;
+                else if (_selectedIndex >= count)
+                    _selectedIndex = count - 1;
+            }
+            else
+            {
+                _selectedIndex = -1;
+            }
 
             if (_listView != null)
             {
                 _listView.SetItemCount(count, resetScroll, true);
+                if (_focusPane == FocusPane.ReplayList && _selectedIndex >= 0 && !resetScroll)
+                    _listView.EnsureItemVisible(_selectedIndex, false);
                 _listView.PlayReveal(
                     _listReveal,
                     RevealSlideOffsetX,
@@ -771,6 +931,8 @@ namespace TwilightReplay
                 Color.white, TextAlignmentOptions.Right, true);
             dateLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 155f;
 
+            RawImage focusIndicator = CreateFocusAccentBar(btn.transform);
+
             var view = new ReplayRowView
             {
                 Button = btn,
@@ -778,7 +940,8 @@ namespace TwilightReplay
                 Runner = runnerLbl,
                 Time = timeLbl,
                 Tag = tagLbl,
-                Date = dateLbl
+                Date = dateLbl,
+                FocusIndicator = focusIndicator
             };
             btn.onClick.AddListener(() =>
             {
@@ -821,14 +984,23 @@ namespace TwilightReplay
 
         private void OnRowClicked(int index)
         {
+            if (index < 0 || index >= _currentItems.Count)
+                return;
+
             float now = Time.unscaledTime;
             bool doubleClick = (index == _lastClickedIndex && (now - _lastClickTime) < 0.35f);
             _lastClickTime = now;
             _lastClickedIndex = index;
 
+            bool paneChanged = _focusPane != FocusPane.ReplayList;
+            _focusPane = FocusPane.ReplayList;
+
             int prevSelected = _selectedIndex;
             _selectedIndex = index;
-            _confirmDeleteOpen = false;
+            _rememberedReplayIndex = -1;
+            CloseDeleteConfirmation();
+            if (paneChanged)
+                UpdateSidebarHighlights();
             if (prevSelected != _selectedIndex)
             {
                 UpdateSingleRowHighlight(prevSelected, false);
@@ -838,6 +1010,320 @@ namespace TwilightReplay
 
             if (doubleClick)
                 OnPlayClicked();
+        }
+
+        private void PollKeyboardNavigation()
+        {
+            if (!CanProcessKeyboardNavigation())
+            {
+                ResetVerticalRepeat();
+                return;
+            }
+
+            if (IsConfirmKeyDown())
+            {
+                ResetVerticalRepeat();
+                ClearEventSystemSelection();
+                if (_focusPane == FocusPane.ReplayList && !_confirmDeleteOpen && GetSelectedItem() != null)
+                    OnPlayClicked();
+                return;
+            }
+
+            bool leftDown = IsLeftKeyDown();
+            bool rightDown = IsRightKeyDown();
+            if (leftDown != rightDown)
+            {
+                ResetVerticalRepeat();
+                ClearEventSystemSelection();
+                if (leftDown)
+                    MoveFocusToSidebar();
+                else
+                    MoveFocusToReplayList();
+                return;
+            }
+
+            int verticalStep = ReadVerticalNavigationStep();
+            if (verticalStep != 0)
+            {
+                ClearEventSystemSelection();
+                if (_focusPane == FocusPane.Sidebar)
+                    MoveSidebarSelection(verticalStep);
+                else
+                    MoveReplaySelection(verticalStep);
+            }
+        }
+
+        private bool CanProcessKeyboardNavigation()
+        {
+            if (!_built || !_subscribed || !gameObject.activeInHierarchy)
+                return false;
+            if (Time.frameCount == _focusFrame)
+                return false;
+            if (MenuSystem.instance == null || MenuSystem.instance.activeMenu != this)
+                return false;
+            if (MenuSystem.keyboardState != KeyboardState.None || Shell.visible)
+                return false;
+            if (HSRTimer.SettingsPanel.Instance != null && HSRTimer.SettingsPanel.Instance.IsVisible)
+                return false;
+            if (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl) ||
+                Input.GetKey(KeyCode.LeftAlt) || Input.GetKey(KeyCode.RightAlt) ||
+                Input.GetKey(KeyCode.LeftCommand) || Input.GetKey(KeyCode.RightCommand))
+                return false;
+
+            EventSystem es = EventSystem.current;
+            if (es != null && es.currentSelectedGameObject != null)
+            {
+                GameObject selectedGo = es.currentSelectedGameObject;
+                if (selectedGo.GetComponent<TMP_InputField>() != null ||
+                    selectedGo.GetComponent<InputField>() != null)
+                    return false;
+            }
+
+            return true;
+        }
+
+        private int ReadVerticalNavigationStep()
+        {
+            bool upDown = IsUpKeyDown();
+            bool downDown = IsDownKeyDown();
+            bool upHeld = IsUpKeyHeld();
+            bool downHeld = IsDownKeyHeld();
+            float now = Time.unscaledTime;
+
+            if (upDown && !downDown)
+            {
+                _repeatVerticalDir = -1;
+                _nextVerticalRepeatTime = now + NavRepeatInitialDelay;
+                return -1;
+            }
+            if (downDown && !upDown)
+            {
+                _repeatVerticalDir = 1;
+                _nextVerticalRepeatTime = now + NavRepeatInitialDelay;
+                return 1;
+            }
+
+            if (_repeatVerticalDir == -1 && upHeld && !downHeld)
+            {
+                if (now >= _nextVerticalRepeatTime)
+                {
+                    _nextVerticalRepeatTime = now + NavRepeatInterval;
+                    return -1;
+                }
+                return 0;
+            }
+
+            if (_repeatVerticalDir == 1 && downHeld && !upHeld)
+            {
+                if (now >= _nextVerticalRepeatTime)
+                {
+                    _nextVerticalRepeatTime = now + NavRepeatInterval;
+                    return 1;
+                }
+                return 0;
+            }
+
+            _repeatVerticalDir = 0;
+            return 0;
+        }
+
+        private void MoveSidebarSelection(int delta)
+        {
+            if (_sidebarEntries.Count == 0)
+                return;
+
+            int currentIdx = FindActiveSidebarIndex();
+            if (currentIdx < 0)
+            {
+                int first = FindFirstSelectableSidebarIndex();
+                if (first >= 0)
+                    SelectSidebarEntry(first, true);
+                return;
+            }
+
+            int nextIdx = -1;
+            for (int i = currentIdx + delta; i >= 0 && i < _sidebarEntries.Count; i += delta)
+            {
+                if (IsSidebarEntrySelectable(_sidebarEntries[i]))
+                {
+                    nextIdx = i;
+                    break;
+                }
+            }
+
+            if (nextIdx >= 0)
+                SelectSidebarEntry(nextIdx, true);
+            else
+                EnsureSidebarIndexVisible(currentIdx, true);
+        }
+
+        private void MoveFocusToReplayList()
+        {
+            if (_focusPane != FocusPane.Sidebar)
+                return;
+            if (_currentItems.Count == 0)
+                return;
+
+            _focusPane = FocusPane.ReplayList;
+            _selectedIndex = _rememberedReplayIndex >= 0
+                ? Mathf.Clamp(_rememberedReplayIndex, 0, _currentItems.Count - 1)
+                : 0;
+            _rememberedReplayIndex = -1;
+            CloseDeleteConfirmation();
+
+            UpdateSidebarHighlights();
+            EnsureReplayIndexVisible(_selectedIndex, true);
+            UpdateSingleRowHighlight(_selectedIndex, false);
+            UpdateActionBar();
+        }
+
+        private void MoveFocusToSidebar()
+        {
+            if (_focusPane != FocusPane.ReplayList)
+                return;
+
+            int prevSelected = _selectedIndex;
+            _rememberedReplayIndex = prevSelected >= 0 ? prevSelected : -1;
+            _focusPane = FocusPane.Sidebar;
+            _selectedIndex = -1;
+            CloseDeleteConfirmation();
+
+            UpdateSingleRowHighlight(prevSelected, false);
+            UpdateSidebarHighlights();
+            EnsureActiveSidebarVisible(true);
+            UpdateActionBar();
+        }
+
+        private void MoveReplaySelection(int delta)
+        {
+            if (_focusPane != FocusPane.ReplayList)
+                return;
+            if (_currentItems.Count == 0)
+            {
+                MoveFocusToSidebar();
+                return;
+            }
+
+            int nextIdx = Mathf.Clamp(_selectedIndex + delta, 0, _currentItems.Count - 1);
+            if (nextIdx == _selectedIndex)
+            {
+                EnsureReplayIndexVisible(_selectedIndex, true);
+                return;
+            }
+
+            int prevSelected = _selectedIndex;
+            _selectedIndex = nextIdx;
+            CloseDeleteConfirmation();
+
+            UpdateSingleRowHighlight(prevSelected, false);
+            UpdateSingleRowHighlight(_selectedIndex, false);
+            EnsureReplayIndexVisible(_selectedIndex, true);
+            UpdateActionBar();
+        }
+
+        private void EnsureActiveSidebarVisible(bool smooth)
+        {
+            int activeIdx = FindActiveSidebarIndex();
+            if (activeIdx >= 0)
+                EnsureSidebarIndexVisible(activeIdx, smooth);
+        }
+
+        private void EnsureSidebarIndexVisible(int index, bool smooth)
+        {
+            if (_sidebarView == null || index < 0 || index >= _sidebarEntries.Count)
+                return;
+
+            // Keep the leading section header visible when returning to the first selectable entry.
+            int firstSelectable = FindFirstSelectableSidebarIndex();
+            int scrollTarget = (index == firstSelectable && index > 0 && _sidebarEntries[index - 1].Kind == SidebarEntryKind.Header)
+                ? index - 1
+                : index;
+            _sidebarView.EnsureItemVisible(scrollTarget, smooth);
+        }
+
+        private void EnsureReplayIndexVisible(int index, bool smooth)
+        {
+            if (_listView == null || index < 0 || index >= _currentItems.Count)
+                return;
+            _listView.EnsureItemVisible(index, smooth);
+        }
+
+        private void ResetVerticalRepeat()
+        {
+            _repeatVerticalDir = 0;
+            _nextVerticalRepeatTime = 0f;
+        }
+
+        private void CloseDeleteConfirmation()
+        {
+            if (!_confirmDeleteOpen)
+                return;
+            _confirmDeleteOpen = false;
+            SetText(_statusText, "");
+        }
+
+        private void ClearEventSystemSelection()
+        {
+            lastFocusedElement = null;
+            EventSystem es = EventSystem.current;
+            if (es != null && !es.alreadySelecting && es.currentSelectedGameObject != null)
+                es.SetSelectedGameObject(null);
+        }
+
+        private static bool IsUpKeyDown()
+        {
+            return Input.GetKeyDown(KeyCode.UpArrow) || Input.GetKeyDown(KeyCode.W) || Input.GetKeyDown(KeyCode.K);
+        }
+
+        private static bool IsUpKeyHeld()
+        {
+            return Input.GetKey(KeyCode.UpArrow) || Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.K);
+        }
+
+        private static bool IsDownKeyDown()
+        {
+            return Input.GetKeyDown(KeyCode.DownArrow) || Input.GetKeyDown(KeyCode.S) || Input.GetKeyDown(KeyCode.J);
+        }
+
+        private static bool IsDownKeyHeld()
+        {
+            return Input.GetKey(KeyCode.DownArrow) || Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.J);
+        }
+
+        private static bool IsLeftKeyDown()
+        {
+            return Input.GetKeyDown(KeyCode.LeftArrow) || Input.GetKeyDown(KeyCode.A) || Input.GetKeyDown(KeyCode.H);
+        }
+
+        private static bool IsRightKeyDown()
+        {
+            return Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.D) || Input.GetKeyDown(KeyCode.L);
+        }
+
+        private static bool IsConfirmKeyDown()
+        {
+            return Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter) || Input.GetKeyDown(KeyCode.Space);
+        }
+
+        private static RawImage CreateFocusAccentBar(Transform parent)
+        {
+            GameObject barGo = UiUtil.NewUiObject("FocusIndicator", parent);
+            RectTransform rt = barGo.GetComponent<RectTransform>();
+            rt.anchorMin = new Vector2(0f, 0f);
+            rt.anchorMax = new Vector2(0f, 1f);
+            rt.pivot = new Vector2(0f, 0.5f);
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = new Vector2(FocusBarWidth, 0f);
+
+            var le = barGo.AddComponent<LayoutElement>();
+            le.ignoreLayout = true;
+
+            var img = barGo.AddComponent<RawImage>();
+            img.texture = Texture2D.whiteTexture;
+            img.color = Color.white;
+            img.raycastTarget = false;
+            barGo.SetActive(false);
+            return img;
         }
 
         private void UpdateSingleRowHighlight(int index, bool instant)
@@ -856,6 +1342,9 @@ namespace TwilightReplay
         private static void ApplyRowColors(ReplayRowView row, ReplayProjectedItem item, bool selected, bool instant)
         {
             const float fadeDuration = 0.14f;
+
+            if (row.FocusIndicator != null)
+                row.FocusIndicator.gameObject.SetActive(selected);
 
             Color bg = GetRowColor(item, selected);
             if (row.Button != null)

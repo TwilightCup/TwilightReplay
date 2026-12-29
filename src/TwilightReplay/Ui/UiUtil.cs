@@ -930,6 +930,20 @@ namespace TwilightReplay
         private float _targetY;
         private bool _applyingSmooth;
 
+        /// <summary>
+        /// Gets the target vertical scroll offset when a smooth scroll is active,
+        /// or the current content anchored Y position otherwise.
+        /// </summary>
+        public float EffectiveScrollY
+        {
+            get
+            {
+                if (_hasTarget)
+                    return _targetY;
+                return content != null ? content.anchoredPosition.y : 0f;
+            }
+        }
+
         public void ResetToTop()
         {
             _hasTarget = false;
@@ -973,6 +987,34 @@ namespace TwilightReplay
             {
                 _applyingSmooth = prev;
             }
+        }
+
+        /// <summary>
+        /// Smoothly interpolates vertical scroll position toward <paramref name="y"/>
+        /// using the same easing curve as wheel scrolling.
+        /// </summary>
+        public void SmoothScrollToY(float y)
+        {
+            if (content == null)
+                return;
+
+            float maxY = GetMaxScrollY();
+            if (maxY <= 0.5f)
+            {
+                ScrollToY(0f);
+                return;
+            }
+
+            float clampedY = Mathf.Clamp(y, 0f, maxY);
+            if (Mathf.Abs(clampedY - content.anchoredPosition.y) < 0.5f)
+            {
+                ScrollToY(clampedY);
+                return;
+            }
+
+            _targetY = clampedY;
+            _hasTarget = true;
+            StopMovement();
         }
 
         protected override void SetNormalizedPosition(float value, int axis)
