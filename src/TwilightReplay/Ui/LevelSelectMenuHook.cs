@@ -32,10 +32,18 @@ namespace TwilightReplay
         private const float OverlayListSpacing = 6f;
         private const float OverlayMinRowHeight = 36f;
         private const float OverlayMaxRowHeight = 60f;
+        internal const float DefaultRowHeight = 52f;
         private const float RevealItemDuration = 0.24f;
         private const float RevealStaggerDelay = 0.032f;
         private const int RevealMaxStaggerSteps = 10;
         private const float MenuOpenRevealDelay = 0.10f;
+
+        /// <summary>
+        /// Most recently computed replay row height from <see cref="LevelSelectMenu2"/>'s
+        /// preview overlay, shared with <see cref="ReplaysMenu"/> so both replay lists
+        /// maintain consistent item height.
+        /// </summary>
+        internal static float CurrentRowHeight { get; private set; } = DefaultRowHeight;
 
         private static readonly FieldInfo BoundLevelField =
             typeof(LevelSelectMenu2).GetField("boundLevel", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -75,7 +83,7 @@ namespace TwilightReplay
             public Vector3 LastFilterBarPos;
             public Vector2 LastFilterBarSize;
             public string LastLevelKey;
-            public float RowHeight = 52f;
+            public float RowHeight = DefaultRowHeight;
             public bool Dirty = true;
         }
 
@@ -553,28 +561,29 @@ namespace TwilightReplay
                 st.LastOverlayPos = nextPos;
                 st.LastOverlaySize = nextSize;
                 st.HasAppliedOverlayRect = true;
-            }
 
-            float rowHeight = ComputeOverlayRowHeight(height);
-            if (Mathf.Abs(rowHeight - st.RowHeight) > 0.5f)
-            {
-                st.RowHeight = rowHeight;
-                if (st.VirtualList != null)
+                float rowHeight = ComputeOverlayRowHeight(height);
+                if (Mathf.Abs(rowHeight - st.RowHeight) > 0.5f)
                 {
-                    st.VirtualList.ConfigureMetrics(
-                        rowHeight,
-                        OverlayListSpacing,
-                        OverlayListPadding,
-                        OverlayListPadding,
-                        OverlayListPadding,
-                        OverlayListPadding);
-                }
-                if (st.EmptyLabel != null && st.EmptyLabel)
-                {
-                    RectTransform emptyRt = st.EmptyLabel.rectTransform;
-                    Vector2 emptySize = emptyRt.sizeDelta;
-                    emptySize.y = rowHeight;
-                    emptyRt.sizeDelta = emptySize;
+                    st.RowHeight = rowHeight;
+                    CurrentRowHeight = rowHeight;
+                    if (st.VirtualList != null)
+                    {
+                        st.VirtualList.ConfigureMetrics(
+                            rowHeight,
+                            OverlayListSpacing,
+                            OverlayListPadding,
+                            OverlayListPadding,
+                            OverlayListPadding,
+                            OverlayListPadding);
+                    }
+                    if (st.EmptyLabel != null && st.EmptyLabel)
+                    {
+                        RectTransform emptyRt = st.EmptyLabel.rectTransform;
+                        Vector2 emptySize = emptyRt.sizeDelta;
+                        emptySize.y = rowHeight;
+                        emptyRt.sizeDelta = emptySize;
+                    }
                 }
             }
 

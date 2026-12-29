@@ -25,9 +25,8 @@ namespace TwilightReplay
             ReplayBrowseCategory.Invalid
         };
 
-        private const float RowHeight = 36f;
-        private const float RowSpacing = 3f;
-        private const float ListVerticalPadding = 4f;
+        private const float RowSpacing = 6f;
+        private const float ListVerticalPadding = 8f;
         private const float SidebarRowHeight = 32f;
         private const float SidebarRowSpacing = 4f;
         private const float RevealSlideOffsetX = 28f;
@@ -374,7 +373,7 @@ namespace TwilightReplay
             _listView.Initialize(
                 _listScroll,
                 _listContent,
-                RowHeight,
+                LevelSelectMenuHook.CurrentRowHeight,
                 RowSpacing,
                 ListVerticalPadding,
                 ListVerticalPadding,
@@ -383,9 +382,9 @@ namespace TwilightReplay
                 CreateReplayRowSlot,
                 BindReplayRow,
                 2,
-                28);
+                20);
 
-            _emptyListText = UiUtil.CreateLabel("EmptyText", _listScroll.viewport, "", 18f,
+            _emptyListText = UiUtil.CreateLabel("EmptyText", _listScroll.viewport, "", 24f,
                 new Color(1f, 1f, 1f, 0.72f), TextAlignmentOptions.Center);
             RectTransform emptyRt = _emptyListText.rectTransform;
             emptyRt.anchorMin = new Vector2(0f, 1f);
@@ -406,32 +405,37 @@ namespace TwilightReplay
             bg.raycastTarget = false;
 
             var le = hdr.AddComponent<LayoutElement>();
-            le.minHeight = 30f;
-            le.preferredHeight = 30f;
+            le.minHeight = 36f;
+            le.preferredHeight = 36f;
             le.flexibleHeight = 0f;
 
             var hlg = hdr.AddComponent<HorizontalLayoutGroup>();
-            hlg.padding = new RectOffset(10, 10, 2, 2);
-            hlg.spacing = 8f;
+            hlg.padding = new RectOffset(14, 14, 3, 3);
+            hlg.spacing = 12f;
             hlg.childAlignment = TextAnchor.MiddleLeft;
             hlg.childForceExpandWidth = false;
             hlg.childForceExpandHeight = true;
 
             Color hdrColor = new Color(1f, 1f, 1f, 0.90f);
-            TextMeshProUGUI colRank = UiUtil.CreateLabel("ColRank", hdr.transform, "", 15f, hdrColor, TextAlignmentOptions.Left, true);
-            colRank.gameObject.AddComponent<LayoutElement>().preferredWidth = 48f;
+            TextMeshProUGUI colRank = UiUtil.CreateLabel("ColRank", hdr.transform, "", 19f, hdrColor, TextAlignmentOptions.Left, true);
+            colRank.enableWordWrapping = false;
+            colRank.gameObject.AddComponent<LayoutElement>().preferredWidth = 66f;
 
-            TextMeshProUGUI colRunner = UiUtil.CreateLabel("ColRunner", hdr.transform, "Runner", 15f, hdrColor, TextAlignmentOptions.Left, true);
+            TextMeshProUGUI colRunner = UiUtil.CreateLabel("ColRunner", hdr.transform, "Runner", 19f, hdrColor, TextAlignmentOptions.Left, true);
+            colRunner.enableWordWrapping = false;
             colRunner.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
-            TextMeshProUGUI colTime = UiUtil.CreateLabel("ColTime", hdr.transform, "Time", 15f, hdrColor, TextAlignmentOptions.Right, true);
-            colTime.gameObject.AddComponent<LayoutElement>().preferredWidth = 115f;
+            TextMeshProUGUI colTime = UiUtil.CreateLabel("ColTime", hdr.transform, "Time", 19f, hdrColor, TextAlignmentOptions.Right, true);
+            colTime.enableWordWrapping = false;
+            colTime.gameObject.AddComponent<LayoutElement>().preferredWidth = 156f;
 
-            TextMeshProUGUI colTag = UiUtil.CreateLabel("ColTag", hdr.transform, "Category", 15f, hdrColor, TextAlignmentOptions.Right, true);
-            colTag.gameObject.AddComponent<LayoutElement>().preferredWidth = 120f;
+            TextMeshProUGUI colTag = UiUtil.CreateLabel("ColTag", hdr.transform, "Category", 19f, hdrColor, TextAlignmentOptions.Right, true);
+            colTag.enableWordWrapping = false;
+            colTag.gameObject.AddComponent<LayoutElement>().preferredWidth = 160f;
 
-            TextMeshProUGUI colDate = UiUtil.CreateLabel("ColDate", hdr.transform, "Date", 15f, hdrColor, TextAlignmentOptions.Right, true);
-            colDate.gameObject.AddComponent<LayoutElement>().preferredWidth = 155f;
+            TextMeshProUGUI colDate = UiUtil.CreateLabel("ColDate", hdr.transform, "Date", 19f, hdrColor, TextAlignmentOptions.Right, true);
+            colDate.enableWordWrapping = false;
+            colDate.gameObject.AddComponent<LayoutElement>().preferredWidth = 225f;
         }
 
         private void BuildDetailAndActions(Transform parent)
@@ -905,31 +909,36 @@ namespace TwilightReplay
             CanvasGroup cg = btn.gameObject.AddComponent<CanvasGroup>();
 
             var hlg = btn.gameObject.AddComponent<HorizontalLayoutGroup>();
-            hlg.padding = new RectOffset(10, 10, 2, 2);
-            hlg.spacing = 8f;
+            hlg.padding = new RectOffset(14, 14, 3, 3);
+            hlg.spacing = 12f;
             hlg.childAlignment = TextAnchor.MiddleLeft;
             hlg.childForceExpandWidth = false;
             hlg.childForceExpandHeight = true;
 
-            TextMeshProUGUI rankLbl = UiUtil.CreateLabel("Rank", btn.transform, "", 16f,
+            TextMeshProUGUI rankLbl = UiUtil.CreateLabel("Rank", btn.transform, "", 24f,
                 Color.white, TextAlignmentOptions.Left, true);
-            rankLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 48f;
+            rankLbl.enableWordWrapping = false;
+            rankLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 66f;
 
-            TextMeshProUGUI runnerLbl = UiUtil.CreateLabel("Runner", btn.transform, "", 18f,
+            TextMeshProUGUI runnerLbl = UiUtil.CreateLabel("Runner", btn.transform, "", 27f,
                 Color.white, TextAlignmentOptions.Left, true);
+            runnerLbl.enableWordWrapping = false;
             runnerLbl.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
-            TextMeshProUGUI timeLbl = UiUtil.CreateLabel("Time", btn.transform, "", 18f,
+            TextMeshProUGUI timeLbl = UiUtil.CreateLabel("Time", btn.transform, "", 27f,
                 Color.white, TextAlignmentOptions.Right, true);
-            timeLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 115f;
+            timeLbl.enableWordWrapping = false;
+            timeLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 156f;
 
-            TextMeshProUGUI tagLbl = UiUtil.CreateLabel("Tag", btn.transform, "", 16f,
+            TextMeshProUGUI tagLbl = UiUtil.CreateLabel("Tag", btn.transform, "", 24f,
                 Color.white, TextAlignmentOptions.Right, true);
-            tagLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 120f;
+            tagLbl.enableWordWrapping = false;
+            tagLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 160f;
 
-            TextMeshProUGUI dateLbl = UiUtil.CreateLabel("Date", btn.transform, "", 15f,
+            TextMeshProUGUI dateLbl = UiUtil.CreateLabel("Date", btn.transform, "", 22f,
                 Color.white, TextAlignmentOptions.Right, true);
-            dateLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 155f;
+            dateLbl.enableWordWrapping = false;
+            dateLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 225f;
 
             RawImage focusIndicator = CreateFocusAccentBar(btn.transform);
 
