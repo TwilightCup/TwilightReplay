@@ -123,8 +123,9 @@ Part of the [TwilightReplay Specification](README.md). Covers **R6**.
     name, current level & category badge, scrubbable timeline with level-end
     markers, current/total formatted time (`MM:SS.mmm` / frame number),
     Play/Pause, Rewind/Fast-Forward, Prev/Next Frame, speed buttons
-    (`0.25x`–`4x`, displaying any custom non-preset speed in the `1x` slot where
-    clicking resets back to `1x`), camera mode toggle, and Exit button.
+    (`0.25x`–`4x`, displaying any custom non-preset speed highlighted in orange
+    in the `1x` slot where clicking resets back to `1x`), camera mode toggle,
+    and Exit button.
   - Visibility toggled by configurable hotkey (default `H`) for unobstructed
     viewing/recording.
   - Releases the mouse cursor whenever the HUD bar is visible and not actively

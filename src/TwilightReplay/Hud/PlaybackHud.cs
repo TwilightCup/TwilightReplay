@@ -21,6 +21,7 @@ namespace TwilightReplay
         private GUIStyle _errorText;
         private GUIStyle _button;
         private GUIStyle _buttonActive;
+        private GUIStyle _buttonCustomSpeed;
         private GUIStyle _exitButton;
         private GUIStyle _modalTitle;
         private GUIStyle _modalBody;
@@ -35,6 +36,7 @@ namespace TwilightReplay
         private Texture2D _modalBgTex;
         private Texture2D _btnNormalTex;
         private Texture2D _btnActiveTex;
+        private Texture2D _btnCustomSpeedTex;
         private Texture2D _btnExitTex;
 
         private bool _isScrubbing;
@@ -51,6 +53,7 @@ namespace TwilightReplay
             DestroyTex(ref _modalBgTex);
             DestroyTex(ref _btnNormalTex);
             DestroyTex(ref _btnActiveTex);
+            DestroyTex(ref _btnCustomSpeedTex);
             DestroyTex(ref _btnExitTex);
         }
 
@@ -394,7 +397,10 @@ namespace TwilightReplay
                 string spLabel = displayedSpeed.ToString("0.##", CultureInfo.InvariantCulture) + "x";
                 float bw = (isOneXSlot || spLabel.Length >= 5) ? 50f : 42f;
                 var spRect = new Rect(curX, y, bw, h);
-                if (GUI.Button(spRect, spLabel, active ? _buttonActive : _button))
+                GUIStyle spStyle = showCustomInSlot
+                    ? _buttonCustomSpeed
+                    : (active ? _buttonActive : _button);
+                if (GUI.Button(spRect, spLabel, spStyle))
                     pm.SetSpeed(sp);
                 curX += bw + 3f;
             }
@@ -504,6 +510,7 @@ namespace TwilightReplay
             _modalBgTex = MakeSolidTex(new Color(0.09f, 0.11f, 0.15f, 0.96f));
             _btnNormalTex = MakeSolidTex(new Color(0.18f, 0.22f, 0.29f, 0.95f));
             _btnActiveTex = MakeSolidTex(new Color(0.20f, 0.50f, 0.84f, 0.98f));
+            _btnCustomSpeedTex = MakeSolidTex(new Color(0.84f, 0.44f, 0.12f, 0.98f));
             _btnExitTex = MakeSolidTex(new Color(0.62f, 0.18f, 0.18f, 0.95f));
 
             _infoLeft = new GUIStyle(GUI.skin.label)
@@ -555,6 +562,7 @@ namespace TwilightReplay
 
             _button = MakeButtonStyle(_btnNormalTex, new Color(0.94f, 0.96f, 1f, 1f), false);
             _buttonActive = MakeButtonStyle(_btnActiveTex, Color.white, true);
+            _buttonCustomSpeed = MakeButtonStyle(_btnCustomSpeedTex, Color.white, true);
             _exitButton = MakeButtonStyle(_btnExitTex, Color.white, true);
 
             _modalTitle = new GUIStyle(GUI.skin.label)
