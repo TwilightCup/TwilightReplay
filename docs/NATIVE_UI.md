@@ -42,7 +42,7 @@ Part of the [TwilightReplay Specification](README.md). Covers **R7**.
   - Layout:
     - **Left Column — Categories**:
       - Multi-Level categories: `Any%`, `Steam%`, `Dark%`, `Aztec%`, `Misc`,
-        `Invalid` (showing item counts).
+        `Invalid`.
       - Single-Level section: list of levels that have local replays (using
         localized/display level names).
     - **Center/Right Column — Replay List & Details**:

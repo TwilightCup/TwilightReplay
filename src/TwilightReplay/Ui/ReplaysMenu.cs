@@ -436,9 +436,8 @@ namespace TwilightReplay
             for (int i = 0; i < MultiLevelCategories.Length; i++)
             {
                 ReplayBrowseCategory cat = MultiLevelCategories[i];
-                int count = lib.GetCategoryCount(cat);
                 bool active = !_viewingSingleLevel && _activeCategory == cat;
-                string label = GetCategoryDisplayName(cat) + "  (" + count + ")";
+                string label = GetCategoryDisplayName(cat);
                 AddSidebarButton(label, active, false, cat, null, () =>
                 {
                     _viewingSingleLevel = false;
@@ -467,7 +466,7 @@ namespace TwilightReplay
                     SingleLevelCatalogEntry entry = levels[i];
                     bool active = _viewingSingleLevel &&
                                   string.Equals(_activeLevelKey, entry.LevelKey, StringComparison.OrdinalIgnoreCase);
-                    string label = entry.DisplayName + "  (" + entry.Count + ")";
+                    string label = entry.DisplayName;
                     string capturedKey = entry.LevelKey;
                     AddSidebarButton(label, active, true, ReplayBrowseCategory.SingleLevel, capturedKey, () =>
                     {
