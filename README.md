@@ -17,7 +17,7 @@ A BepInEx 5 plugin for *Human: Fall Flat* that records and plays back singleplay
 ## Requirements
 
 - BepInEx 5
-- [HSRTimer](https://github.com/TwilightCup/HSRTimer) (hard dependency)
+- [HSRTimer](https://github.com/TwilightCup/HSRTimer) >= 1.11.0 (or `0.0.0` dev build; hard dependency)
 - [TwilightInputOverlay](https://github.com/TwilightCup/TwilightInputOverlay) (optional, synchronized automatically during playback)
 
 ## Building

@@ -49,6 +49,12 @@ integration boundary is indexed by a stable requirement ID (**R1**–**R9** and
 - **R1.2 Hard Dependency on `HSRTimer`**
   - `TwilightReplay` declares `[BepInDependency("HSRTimer")]` and references
     `HSRTimer.dll` at compile time.
+  - Minimum supported `HSRTimer` version is **`1.11.0`**, while also allowing
+    development builds (`0.0.0`). Because BepInEx 5's attribute-level
+    `MinimumVersion` rejects `0.0.0 < 1.11.0` in `Chainloader`, this version
+    gate is enforced at the start of `Plugin.Awake()` (before any `HSRTimer`
+    types are JIT-resolved) via `Chainloader.PluginInfos`; unsupported versions
+    log an error and abort plugin initialization cleanly.
   - Authoritative game-time ticks, level identity, validity flags, enabled tag
     categories, run/segment lifecycle boundaries, unified PB tracking, settings
     panel hosting, and language selection all come from `HSRTimer`.

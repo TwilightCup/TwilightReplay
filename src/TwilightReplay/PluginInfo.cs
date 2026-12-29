@@ -10,5 +10,7 @@ namespace TwilightReplay
         public const string PLUGIN_NAME = "TwilightReplay";
         public const string PLUGIN_VERSION = "0.0.0";
         public const string PLUGIN_REPOSITORY_URL = "https://github.com/TwilightCup/TwilightReplay";
+        public const string HSRTIMER_GUID = "HSRTimer";
+        public const string MIN_HSRTIMER_VERSION = "1.11.0";
     }
 }
