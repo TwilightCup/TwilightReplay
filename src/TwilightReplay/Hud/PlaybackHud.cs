@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using UnityEngine;
 
 namespace TwilightReplay
@@ -326,19 +327,31 @@ namespace TwilightReplay
                 pm.TogglePause();
             curX += 72f + gap;
 
-            // Prev / Next frame (disabled while a segment load or background preload is in flight)
+            // Rewind / Prev frame / Next frame / Fast-forward (disabled while a segment load or background preload is in flight)
             bool prevEnabled = GUI.enabled;
             GUI.enabled = prevEnabled && !pm.IsSeekLocked;
+
+            string stepText = pm.SeekStepSeconds.ToString("0.##", CultureInfo.InvariantCulture) + "s";
+
+            var rewindRect = new Rect(curX, y, 52f, h);
+            if (GUI.Button(rewindRect, "-" + stepText, _button))
+                pm.SeekStep(-1);
+            curX += 52f + 4f;
 
             var prevRect = new Rect(curX, y, 36f, h);
             if (GUI.Button(prevRect, "<|", _button))
                 pm.StepFrames(-1);
-            curX += 36f + gap;
+            curX += 36f + 4f;
 
             var nextRect = new Rect(curX, y, 36f, h);
             if (GUI.Button(nextRect, "|>", _button))
                 pm.StepFrames(1);
-            curX += 36f + (gap * 2.5f);
+            curX += 36f + 4f;
+
+            var forwardRect = new Rect(curX, y, 52f, h);
+            if (GUI.Button(forwardRect, "+" + stepText, _button))
+                pm.SeekStep(1);
+            curX += 52f + (gap * 2f);
 
             GUI.enabled = prevEnabled;
 

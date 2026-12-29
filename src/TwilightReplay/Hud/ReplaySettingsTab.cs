@@ -120,6 +120,8 @@ namespace TwilightReplay
             Section(loc.Get("SET_SECTION_HOTKEYS"));
             KeybindRow(loc, "KeyPlayPause", "SET_KEY_PLAY_PAUSE", s.KeyPlayPause);
             KeybindRow(loc, "KeyToggleHud", "SET_KEY_TOGGLE_HUD", s.KeyToggleHud);
+            KeybindRow(loc, "KeyRewind", "SET_KEY_REWIND", s.KeyRewind);
+            KeybindRow(loc, "KeyFastForward", "SET_KEY_FAST_FORWARD", s.KeyFastForward);
             KeybindRow(loc, "KeyFramePrev", "SET_KEY_FRAME_PREV", s.KeyFramePrev);
             KeybindRow(loc, "KeyFrameNext", "SET_KEY_FRAME_NEXT", s.KeyFrameNext);
             KeybindRow(loc, "KeyCycleCamera", "SET_KEY_CYCLE_CAMERA", s.KeyCycleCamera);
@@ -196,6 +198,8 @@ namespace TwilightReplay
             {
                 case "KeyPlayPause": s.KeyPlayPause = key; break;
                 case "KeyToggleHud": s.KeyToggleHud = key; break;
+                case "KeyRewind": s.KeyRewind = key; break;
+                case "KeyFastForward": s.KeyFastForward = key; break;
                 case "KeyFramePrev": s.KeyFramePrev = key; break;
                 case "KeyFrameNext": s.KeyFrameNext = key; break;
                 case "KeyCycleCamera": s.KeyCycleCamera = key; break;

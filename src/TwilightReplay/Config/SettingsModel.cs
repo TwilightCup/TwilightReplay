@@ -35,6 +35,8 @@ namespace TwilightReplay
 
         public KeyCode KeyPlayPause = KeyCode.Space;
         public KeyCode KeyToggleHud = KeyCode.H;
+        public KeyCode KeyRewind = KeyCode.LeftArrow;
+        public KeyCode KeyFastForward = KeyCode.RightArrow;
         public KeyCode KeyFramePrev = KeyCode.Comma;
         public KeyCode KeyFrameNext = KeyCode.Period;
         public KeyCode KeyCycleCamera = KeyCode.C;
@@ -54,6 +56,8 @@ namespace TwilightReplay
             "OrbitSensitivity",
             "KeyPlayPause",
             "KeyToggleHud",
+            "KeyRewind",
+            "KeyFastForward",
             "KeyFramePrev",
             "KeyFrameNext",
             "KeyCycleCamera",
@@ -128,6 +132,12 @@ namespace TwilightReplay
                     return true;
                 case "keytogglehud":
                     value = KeyToggleHud.ToString();
+                    return true;
+                case "keyrewind":
+                    value = KeyRewind.ToString();
+                    return true;
+                case "keyfastforward":
+                    value = KeyFastForward.ToString();
                     return true;
                 case "keyframeprev":
                     value = KeyFramePrev.ToString();
@@ -226,6 +236,10 @@ namespace TwilightReplay
                     return TryAssignKey(val, ref KeyPlayPause, out error);
                 case "keytogglehud":
                     return TryAssignKey(val, ref KeyToggleHud, out error);
+                case "keyrewind":
+                    return TryAssignKey(val, ref KeyRewind, out error);
+                case "keyfastforward":
+                    return TryAssignKey(val, ref KeyFastForward, out error);
                 case "keyframeprev":
                     return TryAssignKey(val, ref KeyFramePrev, out error);
                 case "keyframenext":
@@ -282,6 +296,8 @@ namespace TwilightReplay
             OrbitSensitivity = 2.5f;
             KeyPlayPause = KeyCode.Space;
             KeyToggleHud = KeyCode.H;
+            KeyRewind = KeyCode.LeftArrow;
+            KeyFastForward = KeyCode.RightArrow;
             KeyFramePrev = KeyCode.Comma;
             KeyFrameNext = KeyCode.Period;
             KeyCycleCamera = KeyCode.C;

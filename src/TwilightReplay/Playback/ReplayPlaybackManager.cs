@@ -32,6 +32,7 @@ namespace TwilightReplay
     {
         public const string SuppressionSourceId = "TwilightReplay.Playback";
 
+        public const float BaseSeekStepSeconds = 5f;
         public static readonly float[] SpeedPresets = { 0.25f, 0.5f, 1f, 2f, 4f };
 
         public static ReplayPlaybackManager Instance { get; private set; }
@@ -201,6 +202,15 @@ namespace TwilightReplay
         public float PlaybackSpeed
         {
             get { return _playbackSpeed; }
+        }
+
+        /// <summary>
+        /// Rewind / fast-forward jump duration in replay seconds, scaled proportionally
+        /// with <see cref="PlaybackSpeed"/> (5s at 1x).
+        /// </summary>
+        public float SeekStepSeconds
+        {
+            get { return BaseSeekStepSeconds * _playbackSpeed; }
         }
 
         public bool IsPaused
@@ -920,6 +930,43 @@ namespace TwilightReplay
         }
 
         /// <summary>
+        /// Rewinds (<paramref name="direction"/> &lt; 0) or fast-forwards
+        /// (<paramref name="direction"/> &gt; 0) by <see cref="SeekStepSeconds"/>
+        /// while preserving the current play/pause state.
+        /// </summary>
+        public void SeekStep(int direction)
+        {
+            if (direction == 0)
+                return;
+            SeekRelativeSeconds((direction < 0 ? -1d : 1d) * BaseSeekStepSeconds * _playbackSpeed);
+        }
+
+        /// <summary>
+        /// Seeks relative to the current playback position by <paramref name="deltaSeconds"/>
+        /// of replay time while preserving the current play/pause state.
+        /// </summary>
+        public void SeekRelativeSeconds(double deltaSeconds)
+        {
+            if (!IsPlaying || IsSeekLocked || _playbackSegments.Count == 0 || TotalGlobalFrames <= 0)
+                return;
+            if (double.IsNaN(deltaSeconds) || double.IsInfinity(deltaSeconds) || Math.Abs(deltaSeconds) < 1e-6)
+                return;
+
+            float fixedDt = _fixedDeltaTime > 0f ? _fixedDeltaTime : (1f / 60f);
+            int deltaFrames = (int)Math.Round(deltaSeconds / fixedDt);
+            if (deltaFrames == 0)
+                deltaFrames = deltaSeconds > 0d ? 1 : -1;
+
+            int maxGlobal = Math.Max(0, TotalGlobalFrames - 1);
+            if (deltaFrames < 0 && GlobalFrameCursor <= 0d)
+                return;
+            if (deltaFrames > 0 && GlobalFrameInt >= maxGlobal)
+                return;
+
+            SeekGlobalFrame(GlobalFrameInt + deltaFrames);
+        }
+
+        /// <summary>
         /// Seeks directly to an absolute global frame across the active playback session.
         /// </summary>
         public void SeekGlobalFrame(int globalFrame)
@@ -1319,6 +1366,10 @@ namespace TwilightReplay
                 TogglePause();
             if (Input.GetKeyDown(s.KeyToggleHud))
                 _hudVisible = !_hudVisible;
+            if (Input.GetKeyDown(s.KeyRewind))
+                SeekStep(-1);
+            if (Input.GetKeyDown(s.KeyFastForward))
+                SeekStep(1);
             if (Input.GetKeyDown(s.KeyFramePrev))
                 StepFrames(-1);
             if (Input.GetKeyDown(s.KeyFrameNext))

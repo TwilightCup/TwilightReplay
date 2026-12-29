@@ -30,6 +30,8 @@ Part of the [TwilightReplay Specification](README.md). Covers **R8**.
     - Hotkeys (interactive press-to-rebind matching `HSRTimer` style):
       - `KeyPlayPause` (`Space`)
       - `KeyToggleHud` (`H`)
+      - `KeyRewind` (`LeftArrow`)
+      - `KeyFastForward` (`RightArrow`)
       - `KeyFramePrev` (`Comma`)
       - `KeyFrameNext` (`Period`)
       - `KeyCycleCamera` (`C`)

@@ -50,8 +50,9 @@ Part of the [TwilightReplay Specification](README.md). Covers **R6**.
     ends). Seeking into a transition frame of a different segment loads that
     segment's scene and completes it inside `Game.AfterLoad` before the first
     frame renders. While a background preload or scene load is in flight,
-    timeline seeking and single-frame stepping are locked while pause, speed
-    presets, camera switching, and ESC exit remain responsive.
+    timeline seeking, rewind/fast-forward, and single-frame stepping are locked
+    while pause, speed presets, camera switching, and ESC exit remain
+    responsive.
   - Scrubbing or clicking a level marker that targets a playable frame of
     another segment (or back into segment `i`'s playable frames after
     `CompleteLevel()` has run) reloads that target level cleanly and seeks
@@ -87,6 +88,10 @@ Part of the [TwilightReplay Specification](README.md). Covers **R6**.
     that boundary (or level start/end).
   - **Playback speed presets**: `0.25x`, `0.5x`, `1x`, `2x`, `4x` (selectable
     via HUD buttons or speed hotkeys, default `[` / `]`).
+  - **Rewind / Fast-Forward**: jumps backward or forward by a speed-scaled
+    replay duration (`5s * playbackSpeed`, e.g., `5s` at `1x`, `2.5s` at `0.5x`,
+    `10s` at `2x`) while preserving the current play/pause state (HUD buttons
+    displaying the current step + hotkeys, default `LeftArrow` / `RightArrow`).
   - **Single-frame stepping**: Previous Frame / Next Frame (buttons + hotkeys,
     default `,` / `.`), automatically pausing playback so users can inspect
     exact frames.
@@ -111,8 +116,8 @@ Part of the [TwilightReplay Specification](README.md). Covers **R6**.
   - Anchored to the bottom of the screen during playback, displaying: runner
     name, current level & category badge, scrubbable timeline with level-end
     markers, current/total formatted time (`MM:SS.mmm` / frame number),
-    Play/Pause, Prev/Next Frame, speed buttons (`0.25x`–`4x`), camera mode
-    toggle, and Exit button.
+    Play/Pause, Rewind/Fast-Forward, Prev/Next Frame, speed buttons
+    (`0.25x`–`4x`), camera mode toggle, and Exit button.
   - Visibility toggled by configurable hotkey (default `H`) for unobstructed
     viewing/recording.
   - Releases the mouse cursor whenever the HUD bar is visible and not actively
