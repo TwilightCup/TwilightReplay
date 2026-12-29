@@ -24,6 +24,15 @@ namespace TwilightReplay
             ReplayBrowseCategory.Invalid
         };
 
+        private const float RowHeight = 36f;
+        private const float RowSpacing = 3f;
+        private const float ListVerticalPadding = 4f;
+        private const float RevealSlideOffsetX = 28f;
+        private const float RevealItemDuration = 0.24f;
+        private const float RevealStaggerDelay = 0.032f;
+        private const int RevealMaxStaggerSteps = 18;
+        private const float MenuOpenRevealDelay = 0.10f;
+
         private bool _built;
         private bool _subscribed;
 
@@ -42,7 +51,9 @@ namespace TwilightReplay
         private TextMeshProUGUI _sortLabel;
 
         private RectTransform _categoryContent;
+        private ScrollRect _listScroll;
         private RectTransform _listContent;
+        private ListRevealAnimator _listReveal;
         private TextMeshProUGUI _emptyListText;
 
         private TextMeshProUGUI _detailText;
@@ -93,10 +104,10 @@ namespace TwilightReplay
         {
             base.OnGotFocus();
             BuildOnce();
-            Subscribe();
             _confirmDeleteOpen = false;
             ReplayLibrary.Instance.Refresh();
-            RebuildAll();
+            Subscribe();
+            RebuildAll(MenuOpenRevealDelay, _selectedIndex <= 0);
         }
 
         public override void OnLostFocus()
@@ -158,7 +169,7 @@ namespace TwilightReplay
         {
             if (!_built || !gameObject.activeInHierarchy)
                 return;
-            RebuildAll();
+            RebuildAll(0f, false);
         }
 
         private void OnFilterChanged()
@@ -167,7 +178,7 @@ namespace TwilightReplay
             _confirmDeleteOpen = false;
             if (!_built || !gameObject.activeInHierarchy)
                 return;
-            RebuildAll();
+            RebuildAll(0f, true);
         }
 
         private void BuildOnce()
@@ -279,14 +290,16 @@ namespace TwilightReplay
 
             BuildListHeader(rightCol.transform);
 
-            ScrollRect listScroll = UiUtil.CreateVerticalScrollView(
+            int listPad = Mathf.RoundToInt(ListVerticalPadding);
+            _listScroll = UiUtil.CreateVerticalScrollView(
                 "ReplayListScroll",
                 rightCol.transform,
                 new Color(0f, 0f, 0f, 0.22f),
-                3f,
-                new RectOffset(4, 4, 4, 4),
+                RowSpacing,
+                new RectOffset(listPad, listPad, listPad, listPad),
                 out _listContent);
-            listScroll.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            _listScroll.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            _listReveal = _listScroll.gameObject.AddComponent<ListRevealAnimator>();
 
             _emptyListText = UiUtil.CreateLabel("EmptyText", _listContent, "", 18f,
                 new Color(1f, 1f, 1f, 0.72f), TextAlignmentOptions.Center);
@@ -412,11 +425,11 @@ namespace TwilightReplay
             SetText(_sortLabel, ReplayBrowseFilter.FormatSortLabel());
         }
 
-        private void RebuildAll()
+        private void RebuildAll(float initialRevealDelay = 0f, bool resetScroll = false)
         {
             RefreshFilterButtons();
             RebuildCategorySidebar();
-            RebuildReplayList();
+            RebuildReplayList(initialRevealDelay, resetScroll);
             UpdateActionBar();
         }
 
@@ -445,7 +458,7 @@ namespace TwilightReplay
                     _confirmDeleteOpen = false;
                     _selectedIndex = -1;
                     UpdateSidebarHighlights();
-                    RebuildReplayList();
+                    RebuildReplayList(0f, true);
                     UpdateActionBar();
                 });
             }
@@ -475,7 +488,7 @@ namespace TwilightReplay
                         _confirmDeleteOpen = false;
                         _selectedIndex = -1;
                         UpdateSidebarHighlights();
-                        RebuildReplayList();
+                        RebuildReplayList(0f, true);
                         UpdateActionBar();
                     });
                 }
@@ -524,8 +537,11 @@ namespace TwilightReplay
             }
         }
 
-        private void RebuildReplayList()
+        private void RebuildReplayList(float initialRevealDelay = 0f, bool resetScroll = false)
         {
+            if (_listReveal != null)
+                _listReveal.Clear();
+
             for (int i = _listContent.childCount - 1; i >= 0; i--)
             {
                 Transform child = _listContent.GetChild(i);
@@ -544,6 +560,14 @@ namespace TwilightReplay
                 ? lib.GetSingleLevelItems(_activeLevelKey, effectiveTagFilter, ReplayBrowseFilter.SortMode)
                 : lib.GetCategoryItems(_activeCategory, effectiveTagFilter, ReplayBrowseFilter.SortMode);
 
+            if (resetScroll && _listScroll != null)
+            {
+                _listScroll.StopMovement();
+                Vector2 topPos = _listContent.anchoredPosition;
+                topPos.y = 0f;
+                _listContent.anchoredPosition = topPos;
+            }
+
             if (_currentItems.Count == 0)
             {
                 _selectedIndex = -1;
@@ -556,6 +580,18 @@ namespace TwilightReplay
             if (_selectedIndex < 0 || _selectedIndex >= _currentItems.Count)
                 _selectedIndex = 0;
 
+            int firstVisibleIndex = ComputeFirstVisibleRowIndex(_currentItems.Count);
+            if (_listReveal != null)
+            {
+                _listReveal.Begin(
+                    RevealSlideOffsetX,
+                    RevealItemDuration,
+                    RevealStaggerDelay,
+                    RevealMaxStaggerSteps,
+                    initialRevealDelay,
+                    firstVisibleIndex);
+            }
+
             int validRank = 0;
             for (int i = 0; i < _currentItems.Count; i++)
             {
@@ -566,17 +602,50 @@ namespace TwilightReplay
             }
         }
 
+        private int ComputeFirstVisibleRowIndex(int itemCount)
+        {
+            if (_listContent == null || itemCount <= 0)
+                return 0;
+
+            float rowStride = RowHeight + RowSpacing;
+            float estimatedHeight = ListVerticalPadding * 2f
+                + itemCount * RowHeight
+                + Mathf.Max(0, itemCount - 1) * RowSpacing;
+            float viewportHeight = (_listScroll != null && _listScroll.viewport != null)
+                ? _listScroll.viewport.rect.height
+                : 0f;
+            float maxScrollY = Mathf.Max(0f, estimatedHeight - viewportHeight);
+
+            float scrollY = _listContent.anchoredPosition.y;
+            if (scrollY > maxScrollY)
+            {
+                scrollY = maxScrollY;
+                Vector2 pos = _listContent.anchoredPosition;
+                pos.y = scrollY;
+                _listContent.anchoredPosition = pos;
+            }
+
+            return Mathf.Max(0, Mathf.FloorToInt(scrollY / rowStride));
+        }
+
         private RowVisual CreateReplayRow(ReplayProjectedItem item, int index, int rank, bool selected)
         {
+            GameObject slot = UiUtil.NewUiObject("RowSlot_" + index, _listContent);
+            var le = slot.AddComponent<LayoutElement>();
+            le.minHeight = RowHeight;
+            le.preferredHeight = RowHeight;
+            le.flexibleHeight = 0f;
+
             Color bg = GetRowColor(item, selected);
             TextMeshProUGUI dummy;
-            Button btn = UiUtil.CreateStyledButton("Row_" + index, _listContent, "", 15f, bg, Color.white, out dummy);
+            Button btn = UiUtil.CreateStyledButton("Row_" + index, slot.transform, "", 15f, bg, Color.white, out dummy);
             dummy.gameObject.SetActive(false);
 
-            var le = btn.gameObject.AddComponent<LayoutElement>();
-            le.minHeight = 36f;
-            le.preferredHeight = 36f;
-            le.flexibleHeight = 0f;
+            var cg = btn.gameObject.AddComponent<CanvasGroup>();
+            if (_listReveal != null)
+                _listReveal.AddItem(btn.GetComponent<RectTransform>(), cg, index);
+            else
+                UiUtil.Stretch(btn.GetComponent<RectTransform>());
 
             var hlg = btn.gameObject.AddComponent<HorizontalLayoutGroup>();
             hlg.padding = new RectOffset(10, 10, 2, 2);

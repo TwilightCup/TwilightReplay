@@ -32,6 +32,10 @@ namespace TwilightReplay
         private const float OverlayListSpacing = 6f;
         private const float OverlayMinRowHeight = 36f;
         private const float OverlayMaxRowHeight = 60f;
+        private const float RevealItemDuration = 0.24f;
+        private const float RevealStaggerDelay = 0.032f;
+        private const int RevealMaxStaggerSteps = 10;
+        private const float MenuOpenRevealDelay = 0.10f;
 
         private static readonly FieldInfo BoundLevelField =
             typeof(LevelSelectMenu2).GetField("boundLevel", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -51,6 +55,7 @@ namespace TwilightReplay
             public TextMeshProUGUI SortLabel;
             public SmoothScrollRect Scroll;
             public RectTransform ListContent;
+            public ListRevealAnimator RevealAnimator;
             public TextMeshProUGUI EmptyLabel;
             public string LastLevelKey;
             public float RowHeight = 52f;
@@ -407,6 +412,7 @@ namespace TwilightReplay
             st.SortLabel = sortLabel;
             st.Scroll = scroll as SmoothScrollRect;
             st.ListContent = content;
+            st.RevealAnimator = scroll.gameObject.AddComponent<ListRevealAnimator>();
             st.EmptyLabel = emptyLabel;
         }
 
@@ -451,19 +457,20 @@ namespace TwilightReplay
                 return;
             }
 
+            bool becameVisible = !st.OverlayRoot.activeSelf;
             string levelKey = UiUtil.ResolveLevelKey(bound);
             if (!string.Equals(levelKey, st.LastLevelKey, StringComparison.OrdinalIgnoreCase))
             {
                 st.LastLevelKey = levelKey;
                 st.Dirty = true;
-                if (st.Scroll != null)
-                    st.Scroll.ResetToTop();
             }
 
-            if (!st.OverlayRoot.activeSelf || (st.FilterBarRoot != null && !st.FilterBarRoot.activeSelf))
+            if (becameVisible || (st.FilterBarRoot != null && !st.FilterBarRoot.activeSelf))
             {
                 SetOverlayActive(st, true);
                 UiUtil.EnsureGraphicRaycaster(lsm2.transform);
+                if (becameVisible)
+                    st.Dirty = true;
             }
 
             ReplayBrowseFilter.PollSelectedTags();
@@ -472,7 +479,11 @@ namespace TwilightReplay
             if (st.Dirty)
             {
                 st.Dirty = false;
-                RebuildOverlayList(st, levelKey);
+                CanvasGroup menuGroup = lsm2.GetComponent<CanvasGroup>();
+                float initialDelay = (menuGroup != null && menuGroup.alpha < 0.85f)
+                    ? MenuOpenRevealDelay
+                    : 0f;
+                RebuildOverlayList(st, levelKey, initialDelay);
             }
         }
 
@@ -738,10 +749,15 @@ namespace TwilightReplay
             return found;
         }
 
-        private void RebuildOverlayList(HookState st, string levelKey)
+        private void RebuildOverlayList(HookState st, string levelKey, float initialRevealDelay)
         {
             LocalizationService loc = LocalizationService.Instance;
             RefreshFilterButtons(st);
+
+            if (st.RevealAnimator != null)
+                st.RevealAnimator.Clear();
+            if (st.Scroll != null)
+                st.Scroll.ResetToTop();
 
             List<ReplayProjectedItem> items = ReplayLibrary.Instance.GetSingleLevelItems(
                 levelKey, ReplayBrowseFilter.ResolveEffectiveTagFilter(), ReplayBrowseFilter.SortMode);
@@ -766,12 +782,24 @@ namespace TwilightReplay
             }
 
             st.EmptyLabel.gameObject.SetActive(false);
+            if (st.RevealAnimator != null)
+            {
+                float slideOffset = Mathf.Clamp(st.RowHeight * 0.72f, 26f, 44f);
+                st.RevealAnimator.Begin(
+                    slideOffset,
+                    RevealItemDuration,
+                    RevealStaggerDelay,
+                    RevealMaxStaggerSteps,
+                    initialRevealDelay,
+                    0);
+            }
+
             int validRank = 0;
             for (int i = 0; i < items.Count; i++)
             {
                 ReplayProjectedItem item = items[i];
                 int rank = item.IsValid ? ++validRank : 0;
-                AddOverlayRow(st.ListContent, item, rank, st.RowHeight);
+                AddOverlayRow(st.ListContent, st.RevealAnimator, item, i, rank, st.RowHeight);
             }
         }
 
@@ -790,8 +818,20 @@ namespace TwilightReplay
             }
         }
 
-        private static void AddOverlayRow(RectTransform content, ReplayProjectedItem item, int rank, float rowHeight)
+        private static void AddOverlayRow(
+            RectTransform content,
+            ListRevealAnimator reveal,
+            ReplayProjectedItem item,
+            int index,
+            int rank,
+            float rowHeight)
         {
+            GameObject slot = UiUtil.NewUiObject("ReplayRowSlot_" + index, content);
+            var le = slot.AddComponent<LayoutElement>();
+            le.minHeight = rowHeight;
+            le.preferredHeight = rowHeight;
+            le.flexibleHeight = 0f;
+
             string timeStr = TwrFormat.FormatDurationMs(item.DisplayDurationMs);
             string runner = !string.IsNullOrEmpty(item.PlayerName) ? item.PlayerName : "Player";
             string tag = !string.IsNullOrEmpty(item.CategoryKey) ? item.CategoryKey : "Any";
@@ -803,7 +843,7 @@ namespace TwilightReplay
             TextMeshProUGUI lbl;
             Button btn = UiUtil.CreateStyledButton(
                 "ReplayRow",
-                content,
+                slot.transform,
                 "",
                 24f,
                 bg,
@@ -811,6 +851,12 @@ namespace TwilightReplay
                 out lbl,
                 TextAlignmentOptions.Left);
             lbl.gameObject.SetActive(false);
+
+            var cg = btn.gameObject.AddComponent<CanvasGroup>();
+            if (reveal != null)
+                reveal.AddItem(btn.GetComponent<RectTransform>(), cg, index);
+            else
+                UiUtil.Stretch(btn.GetComponent<RectTransform>());
 
             ColorBlock colors = btn.colors;
             colors.normalColor = bg;
@@ -820,11 +866,6 @@ namespace TwilightReplay
             btn.colors = colors;
             if (btn.targetGraphic != null)
                 btn.targetGraphic.CrossFadeColor(bg, 0f, true, true);
-
-            var le = btn.gameObject.AddComponent<LayoutElement>();
-            le.minHeight = rowHeight;
-            le.preferredHeight = rowHeight;
-            le.flexibleHeight = 0f;
 
             var rowLayout = btn.gameObject.AddComponent<HorizontalLayoutGroup>();
             rowLayout.padding = new RectOffset(14, 14, 3, 3);
