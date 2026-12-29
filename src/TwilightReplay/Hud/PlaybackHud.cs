@@ -248,15 +248,18 @@ namespace TwilightReplay
 
             GUI.color = prevGuiColor;
 
-            // Block click/drag seeking while a segment level load is in progress.
+            // Block click/drag/wheel seeking while a segment level load is in progress.
             if (isLoading)
             {
-                if (ev.type == EventType.MouseDown && ev.button == 0 && hitRect.Contains(ev.mousePosition))
+                if (((ev.type == EventType.MouseDown && ev.button == 0) || ev.type == EventType.ScrollWheel) &&
+                    hitRect.Contains(ev.mousePosition))
+                {
                     ev.Use();
+                }
                 return;
             }
 
-            // Click/drag seeking and marker jump.
+            // Click/drag seeking, marker jump, and paused mouse-wheel frame stepping.
             if (ev.type == EventType.MouseDown && ev.button == 0 && hitRect.Contains(ev.mousePosition))
             {
                 if (hoveredMarker != null)
@@ -284,6 +287,20 @@ namespace TwilightReplay
                 _isScrubbing = false;
                 pm.IsTimelineScrubbing = false;
                 ev.Use();
+            }
+            else if (ev.type == EventType.ScrollWheel && pm.IsPaused && !_isScrubbing && hitRect.Contains(ev.mousePosition))
+            {
+                // IMGUI ScrollWheel uses negative delta.y for scroll-up (next frame) and ~3 units per notch.
+                float scroll = -ev.delta.y;
+                if (Mathf.Abs(scroll) < 0.0001f)
+                    scroll = ev.delta.x;
+
+                if (Mathf.Abs(scroll) >= 0.0001f)
+                {
+                    int notches = Mathf.Max(1, Mathf.RoundToInt(Mathf.Abs(scroll) / 3f));
+                    pm.StepFrames(scroll > 0f ? notches : -notches);
+                    ev.Use();
+                }
             }
 
             // Hover tooltip for level boundary marker.

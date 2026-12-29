@@ -98,7 +98,9 @@ Part of the [TwilightReplay Specification](README.md). Covers **R6**.
     displaying the current step + hotkeys, default `LeftArrow` / `RightArrow`).
   - **Single-frame stepping**: Previous Frame / Next Frame (buttons + hotkeys,
     default `,` / `.`), automatically pausing playback so users can inspect
-    exact frames.
+    exact frames. While paused, scrolling the mouse wheel over the timeline
+    scrubber also steps frame-by-frame (scroll up for next frame, scroll down
+    for previous frame).
 - **R6.4 Three Camera Modes**
   - Disables `CameraController3.enabled` during playback and drives
     `cameraController.transform` and `cameraController.gameCam.fieldOfView`
