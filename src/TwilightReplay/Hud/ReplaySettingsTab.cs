@@ -65,13 +65,15 @@ namespace TwilightReplay
 
             GUILayout.Space(4f);
             GUILayout.Label(loc.Get("SET_SAVE_POLICY"), _label);
-            GUILayout.BeginHorizontal();
-            bool isAny = s.SavePolicy == SavePolicy.SaveOnAnyPass;
-            if (GUILayout.Button(loc.Get("SET_POLICY_ANY_PASS"), isAny ? _buttonActive : _button))
-                s.SavePolicy = SavePolicy.SaveOnAnyPass;
-            if (GUILayout.Button(loc.Get("SET_POLICY_PB_ONLY"), !isAny ? _buttonActive : _button))
-                s.SavePolicy = SavePolicy.SaveOnPb;
-            GUILayout.EndHorizontal();
+            string[] savePolicies =
+            {
+                loc.Get("SET_POLICY_ANY_PASS"),
+                loc.Get("SET_POLICY_PB_ONLY")
+            };
+            int policyIdx = s.SavePolicy == SavePolicy.SaveOnPb ? 1 : 0;
+            int nextPolicyIdx = GUILayout.SelectionGrid(policyIdx, savePolicies, 2, _button);
+            if (nextPolicyIdx != policyIdx)
+                s.SavePolicy = nextPolicyIdx == 1 ? SavePolicy.SaveOnPb : SavePolicy.SaveOnAnyPass;
             GUILayout.Label(loc.Get("SET_POLICY_HINT"), _small);
 
             // ── Identity & Storage section ───────────────────────────────
