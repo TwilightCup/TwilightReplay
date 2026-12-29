@@ -4,7 +4,7 @@ This file contains user-facing release notes for TwilightReplay. Only changes th
 
 ## 0.0.0
 
-- **Release Date:** _Unreleased_
+- **Release Date:** Unreleased
 - **Highlights:** _To be filled during version branch preparation._
 - **Details:**
   - Initial implementation of full-scene singleplayer replay recording and playback (`.twr` format) for Built-In, Editor Pick, and Steam Workshop levels.
@@ -30,4 +30,4 @@ This file contains user-facing release notes for TwilightReplay. Only changes th
   - Added fine playback speed adjustment (`+/-0.1x` within `0.1x`–`4x`, defaulting to Up/Down Arrow) and `1x` speed reset (defaulting to `Delete`) alongside the existing five speed presets (`[` / `]`), displaying custom non-preset speeds highlighted in orange in the HUD's `1x` slot (clicking resets to `1x`).
   - Added mouse-wheel single-frame stepping when hovering over the playback timeline scrubber while paused (scroll up for next frame, scroll down for previous frame).
   - Updated replay exit so exiting playback returns directly to the screen from which playback was entered (`ReplaysMenu` with its active category, focus, selected replay, and scroll positions restored; `LevelSelectMenu2` with its display mode, selected level, and replay list scroll position restored; or other main-menu pages when launched via console, falling back to `MainMenu` when launched from live gameplay).
-- **Contributors:** _To be filled from PRs merged into dev._
+- **External Contributions:** _To be filled from PRs merged into dev._
