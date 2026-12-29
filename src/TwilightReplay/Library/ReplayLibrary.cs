@@ -26,6 +26,28 @@ namespace TwilightReplay
 
         public event Action LibraryChanged;
 
+        private sealed class CachedFileRecord
+        {
+            public string FilePath;
+            public long FileLength;
+            public long FileLastWriteUtcTicks;
+            public ReplayManifest Manifest;
+            public long CreatedUtcTicks;
+            public string FormattedDate;
+        }
+
+        private struct CorruptFileSignature
+        {
+            public long FileLength;
+            public long FileLastWriteUtcTicks;
+
+            public CorruptFileSignature(long fileLength, long fileLastWriteUtcTicks)
+            {
+                FileLength = fileLength;
+                FileLastWriteUtcTicks = fileLastWriteUtcTicks;
+            }
+        }
+
         private readonly List<ReplayFileEntry> _entries = new List<ReplayFileEntry>();
         private readonly Dictionary<ReplayBrowseCategory, List<ReplayProjectedItem>> _byCategory =
             new Dictionary<ReplayBrowseCategory, List<ReplayProjectedItem>>();
@@ -34,6 +56,13 @@ namespace TwilightReplay
         private readonly Dictionary<string, SingleLevelCatalogEntry> _levelMeta =
             new Dictionary<string, SingleLevelCatalogEntry>(StringComparer.OrdinalIgnoreCase);
         private readonly List<string> _tagCategories = new List<string>();
+        private Dictionary<string, CachedFileRecord> _cacheByPath =
+            new Dictionary<string, CachedFileRecord>(StringComparer.OrdinalIgnoreCase);
+        private Dictionary<string, CorruptFileSignature> _corruptCacheByPath =
+            new Dictionary<string, CorruptFileSignature>(StringComparer.OrdinalIgnoreCase);
+        private bool _hasInitialized;
+        private int _lastCorruptCount;
+        private string _lastScannedDir;
 
         public IList<ReplayFileEntry> AllEntries
         {
@@ -41,13 +70,192 @@ namespace TwilightReplay
         }
 
         /// <summary>
-        /// Rescans all <c>*.twr</c> files in the configured replays directory using manifest-only reads.
+        /// Rescans <c>*.twr</c> files in the configured replays directory using manifest-only reads,
+        /// reusing cached manifests when file length and last-write UTC timestamp are unchanged.
         /// </summary>
         public void Refresh()
         {
             bool debug = ReplayLog.IsDebugEnabled;
             long tStart = debug ? Stopwatch.GetTimestamp() : 0L;
 
+            string dir = ConfigService.Instance.ResolveReplaysDirectory();
+            string normalizedDir = NormalizePathKey(dir);
+            bool dirChanged = _lastScannedDir != null &&
+                !string.Equals(_lastScannedDir, normalizedDir, StringComparison.OrdinalIgnoreCase);
+
+            if (!Directory.Exists(dir))
+            {
+                try
+                {
+                    Directory.CreateDirectory(dir);
+                }
+                catch
+                {
+                    bool emptyChanged = !_hasInitialized || dirChanged || _cacheByPath.Count > 0 || _corruptCacheByPath.Count > 0 || _lastCorruptCount != 0;
+                    if (emptyChanged)
+                    {
+                        _cacheByPath.Clear();
+                        _corruptCacheByPath.Clear();
+                        _lastCorruptCount = 0;
+                        _lastScannedDir = normalizedDir;
+                        _hasInitialized = true;
+                        RebuildIndexFromCache();
+                        RaiseLibraryChanged();
+                    }
+                    return;
+                }
+            }
+
+            string[] files;
+            try
+            {
+                files = Directory.GetFiles(dir, "*.twr");
+            }
+            catch (Exception ex)
+            {
+                ReplayLog.Warn("TwilightReplay: failed to scan replays directory '" + dir + "': " + ex.Message);
+                if (!_hasInitialized)
+                {
+                    _hasInitialized = true;
+                    RebuildIndexFromCache();
+                    RaiseLibraryChanged();
+                }
+                return;
+            }
+
+            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+            long tAfterScan = debug ? Stopwatch.GetTimestamp() : 0L;
+
+            var newCache = new Dictionary<string, CachedFileRecord>(files.Length, StringComparer.OrdinalIgnoreCase);
+            var newCorruptCache = new Dictionary<string, CorruptFileSignature>(StringComparer.OrdinalIgnoreCase);
+            int corruptCount = 0;
+            int cacheHits = 0;
+            int cacheMisses = 0;
+            bool cacheChanged = false;
+
+            for (int i = 0; i < files.Length; i++)
+            {
+                string path = files[i];
+                string key = NormalizePathKey(path);
+
+                long fileLength;
+                long lastWriteTicks;
+                try
+                {
+                    var fi = new FileInfo(path);
+                    fileLength = fi.Length;
+                    lastWriteTicks = fi.LastWriteTimeUtc.Ticks;
+                }
+                catch (Exception ex)
+                {
+                    corruptCount++;
+                    ReplayLog.Warn("TwilightReplay: skipping unreadable replay '" + Path.GetFileName(path) + "': " + ex.Message);
+                    continue;
+                }
+
+                CachedFileRecord cached;
+                if (!dirChanged &&
+                    _cacheByPath.TryGetValue(key, out cached) &&
+                    cached.FileLength == fileLength &&
+                    cached.FileLastWriteUtcTicks == lastWriteTicks)
+                {
+                    newCache[key] = cached;
+                    cacheHits++;
+                    continue;
+                }
+
+                CorruptFileSignature cachedCorrupt;
+                if (!dirChanged &&
+                    _corruptCacheByPath.TryGetValue(key, out cachedCorrupt) &&
+                    cachedCorrupt.FileLength == fileLength &&
+                    cachedCorrupt.FileLastWriteUtcTicks == lastWriteTicks)
+                {
+                    newCorruptCache[key] = cachedCorrupt;
+                    corruptCount++;
+                    cacheHits++;
+                    continue;
+                }
+
+                cacheMisses++;
+                ReplayManifest manifest;
+                string err;
+                if (!TwrFormat.TryReadManifest(path, out manifest, out err))
+                {
+                    corruptCount++;
+                    newCorruptCache[key] = new CorruptFileSignature(fileLength, lastWriteTicks);
+                    ReplayLog.Warn("TwilightReplay: skipping corrupt replay '" + Path.GetFileName(path) + "': " + err);
+                    continue;
+                }
+
+                long createdTicks = ParseUtcTicks(manifest.createdUtc, lastWriteTicks);
+                string formattedDate = FormatDateShort(createdTicks, manifest.createdUtc);
+
+                newCache[key] = new CachedFileRecord
+                {
+                    FilePath = path,
+                    FileLength = fileLength,
+                    FileLastWriteUtcTicks = lastWriteTicks,
+                    Manifest = manifest,
+                    CreatedUtcTicks = createdTicks,
+                    FormattedDate = formattedDate
+                };
+                cacheChanged = true;
+            }
+
+            // Always persist updated corrupt signatures (and drop deleted ones) even if visible entries did not change.
+            _corruptCacheByPath = newCorruptCache;
+
+            bool changed = !_hasInitialized ||
+                dirChanged ||
+                cacheChanged ||
+                newCache.Count != _cacheByPath.Count ||
+                corruptCount != _lastCorruptCount;
+
+            if (!changed)
+            {
+                if (debug)
+                {
+                    long tEnd = Stopwatch.GetTimestamp();
+                    double totalMs = ReplayLog.TicksToMs(tEnd - tStart);
+                    double scanMs = ReplayLog.TicksToMs(tAfterScan - tStart);
+                    int ilCount = GetCategoryCount(ReplayBrowseCategory.SingleLevel);
+                    double heapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
+                    ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                        "Perf[LibraryRefresh] unchanged files={0} valid={1} corrupt={2} hits={3} misses={4} ilItems={5} levels={6} tags={7} | total={8:F2}ms (dir={9:F2}ms) heap={10:F1}MB",
+                        files.Length, _entries.Count, corruptCount, cacheHits, cacheMisses, ilCount, _byLevelKey.Count, _tagCategories.Count,
+                        totalMs, scanMs, heapMb));
+                }
+                return;
+            }
+
+            long tBeforeRebuild = debug ? Stopwatch.GetTimestamp() : 0L;
+            _cacheByPath = newCache;
+            _hasInitialized = true;
+            _lastCorruptCount = corruptCount;
+            _lastScannedDir = normalizedDir;
+            RebuildIndexFromCache();
+
+            if (debug)
+            {
+                long tEnd = Stopwatch.GetTimestamp();
+                double totalMs = ReplayLog.TicksToMs(tEnd - tStart);
+                double scanMs = ReplayLog.TicksToMs(tAfterScan - tStart);
+                double parseMs = ReplayLog.TicksToMs(tBeforeRebuild - tAfterScan);
+                double rebuildMs = ReplayLog.TicksToMs(tEnd - tBeforeRebuild);
+                double perMissMs = cacheMisses > 0 ? (parseMs / cacheMisses) : 0.0;
+                int ilCount = GetCategoryCount(ReplayBrowseCategory.SingleLevel);
+                double heapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
+                ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
+                    "Perf[LibraryRefresh] files={0} valid={1} corrupt={2} hits={3} misses={4} ilItems={5} levels={6} tags={7} | total={8:F2}ms (dir={9:F2}ms parse={10:F2}ms avg={11:F3}ms/miss rebuild={12:F2}ms) heap={13:F1}MB",
+                    files.Length, _entries.Count, corruptCount, cacheHits, cacheMisses, ilCount, _byLevelKey.Count, _tagCategories.Count,
+                    totalMs, scanMs, parseMs, perMissMs, rebuildMs, heapMb));
+            }
+
+            RaiseLibraryChanged();
+        }
+
+        private void RebuildIndexFromCache()
+        {
             _entries.Clear();
             _byCategory.Clear();
             _byLevelKey.Clear();
@@ -62,87 +270,94 @@ namespace TwilightReplay
             InitCategoryBucket(ReplayBrowseCategory.Invalid);
             InitCategoryBucket(ReplayBrowseCategory.SingleLevel);
 
-            string dir = ConfigService.Instance.ResolveReplaysDirectory();
-            if (!Directory.Exists(dir))
-            {
-                try
-                {
-                    Directory.CreateDirectory(dir);
-                }
-                catch
-                {
-                    RaiseLibraryChanged();
-                    return;
-                }
-            }
-
-            string[] files;
-            try
-            {
-                files = Directory.GetFiles(dir, "*.twr");
-            }
-            catch (Exception ex)
-            {
-                ReplayLog.Warn("TwilightReplay: failed to scan replays directory '" + dir + "': " + ex.Message);
-                RaiseLibraryChanged();
-                return;
-            }
-
-            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
-            long tAfterScan = debug ? Stopwatch.GetTimestamp() : 0L;
-            int corruptCount = 0;
+            var sortedRecords = new List<CachedFileRecord>(_cacheByPath.Values);
+            sortedRecords.Sort((a, b) => string.Compare(a.FilePath, b.FilePath, StringComparison.OrdinalIgnoreCase));
 
             var usedShortIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var tagSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            for (int i = 0; i < files.Length; i++)
+            for (int i = 0; i < sortedRecords.Count; i++)
             {
-                string path = files[i];
-                ReplayManifest manifest;
-                string err;
-                if (!TwrFormat.TryReadManifest(path, out manifest, out err))
-                {
-                    corruptCount++;
-                    ReplayLog.Warn("TwilightReplay: skipping corrupt replay '" + Path.GetFileName(path) + "': " + err);
-                    continue;
-                }
-
-                string shortId = AllocateShortId(manifest, path, usedShortIds);
-                long createdTicks = ParseUtcTicks(manifest.createdUtc, path);
+                CachedFileRecord rec = sortedRecords[i];
+                string shortId = AllocateShortId(rec.Manifest, rec.FilePath, usedShortIds);
 
                 var entry = new ReplayFileEntry
                 {
-                    FilePath = path,
+                    FilePath = rec.FilePath,
                     ShortId = shortId,
-                    Manifest = manifest,
-                    CreatedUtcTicks = createdTicks
+                    Manifest = rec.Manifest,
+                    CreatedUtcTicks = rec.CreatedUtcTicks,
+                    FileLength = rec.FileLength,
+                    FileLastWriteUtcTicks = rec.FileLastWriteUtcTicks,
+                    FormattedDate = rec.FormattedDate
                 };
 
                 _entries.Add(entry);
-                if (!string.IsNullOrEmpty(manifest.categoryKey))
-                    tagSet.Add(manifest.categoryKey);
+                if (!string.IsNullOrEmpty(rec.Manifest.categoryKey))
+                    tagSet.Add(rec.Manifest.categoryKey);
 
                 ProjectEntry(entry);
             }
 
             _tagCategories.AddRange(tagSet);
             _tagCategories.Sort(StringComparer.OrdinalIgnoreCase);
+        }
 
-            if (debug)
+        /// <summary>
+        /// Incrementally inserts or updates a newly saved replay file without rescanning the directory.
+        /// </summary>
+        public void NotifySaved(string filePath, ReplayManifest manifest)
+        {
+            if (string.IsNullOrEmpty(filePath) || manifest == null)
             {
-                long tEnd = Stopwatch.GetTimestamp();
-                double totalMs = ReplayLog.TicksToMs(tEnd - tStart);
-                double scanMs = ReplayLog.TicksToMs(tAfterScan - tStart);
-                double parseMs = ReplayLog.TicksToMs(tEnd - tAfterScan);
-                double perFileMs = files.Length > 0 ? (parseMs / files.Length) : 0.0;
-                int ilCount = GetCategoryCount(ReplayBrowseCategory.SingleLevel);
-                double heapMb = GC.GetTotalMemory(false) / (1024.0 * 1024.0);
-                ReplayLog.Debug(string.Format(CultureInfo.InvariantCulture,
-                    "Perf[LibraryRefresh] files={0} valid={1} corrupt={2} ilItems={3} levels={4} tags={5} | total={6:F2}ms (dir={7:F2}ms parse={8:F2}ms avg={9:F3}ms/file) heap={10:F1}MB",
-                    files.Length, _entries.Count, corruptCount, ilCount, _byLevelKey.Count, _tagCategories.Count,
-                    totalMs, scanMs, parseMs, perFileMs, heapMb));
+                Refresh();
+                return;
             }
 
+            string key = NormalizePathKey(filePath);
+            if (_lastScannedDir != null)
+            {
+                string fileDir = NormalizePathKey(Path.GetDirectoryName(key));
+                if (!string.Equals(fileDir, _lastScannedDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    Refresh();
+                    return;
+                }
+            }
+
+            long fileLength = 0L;
+            long lastWriteTicks = 0L;
+            try
+            {
+                var fi = new FileInfo(filePath);
+                if (fi.Exists)
+                {
+                    fileLength = fi.Length;
+                    lastWriteTicks = fi.LastWriteTimeUtc.Ticks;
+                }
+            }
+            catch (Exception ex)
+            {
+                ReplayLog.Warn("TwilightReplay: failed to stat saved replay '" + filePath + "': " + ex.Message);
+            }
+
+            manifest.Normalize();
+            long createdTicks = ParseUtcTicks(manifest.createdUtc, lastWriteTicks);
+            string formattedDate = FormatDateShort(createdTicks, manifest.createdUtc);
+
+            _corruptCacheByPath.Remove(key);
+            _cacheByPath[key] = new CachedFileRecord
+            {
+                FilePath = filePath,
+                FileLength = fileLength,
+                FileLastWriteUtcTicks = lastWriteTicks,
+                Manifest = manifest,
+                CreatedUtcTicks = createdTicks,
+                FormattedDate = formattedDate
+            };
+
+            _hasInitialized = true;
+            RebuildIndexFromCache();
             RaiseLibraryChanged();
         }
 
@@ -363,13 +578,17 @@ namespace TwilightReplay
                 return false;
             }
 
-            Refresh();
+            string key = NormalizePathKey(entry.FilePath);
+            _cacheByPath.Remove(key);
+            _corruptCacheByPath.Remove(key);
+            RebuildIndexFromCache();
+            RaiseLibraryChanged();
             return true;
         }
 
         /// <summary>
         /// Exports a projected single-level item from a multi-level replay into its own .twr file
-        /// and refreshes the library (R5.3).
+        /// and incrementally updates the library (R5.3).
         /// </summary>
         public bool ExportSingleLevel(ReplayProjectedItem item, out string exportedPath, out string error)
         {
@@ -388,10 +607,11 @@ namespace TwilightReplay
             }
 
             string outDir = ConfigService.Instance.ResolveReplaysDirectory();
-            if (!ReplayExporter.ExportSingleLevel(item.Source.FilePath, item.Source.Manifest, item.SegmentIndex, outDir, out exportedPath, out error))
+            ReplayManifest exportedManifest;
+            if (!ReplayExporter.ExportSingleLevel(item.Source.FilePath, item.Source.Manifest, item.SegmentIndex, outDir, out exportedPath, out exportedManifest, out error))
                 return false;
 
-            Refresh();
+            NotifySaved(exportedPath, exportedManifest);
             return true;
         }
 
@@ -442,7 +662,8 @@ namespace TwilightReplay
                     IsValid = seg.isValid,
                     InvalidReasons = SegmentManifest.CloneStrings(seg.invalidReasons),
                     CanExportSingleLevel = segCount >= 2,
-                    CreatedUtc = manifest.createdUtc
+                    CreatedUtc = manifest.createdUtc,
+                    FormattedDate = entry.FormattedDate
                 };
 
                 _byCategory[ReplayBrowseCategory.SingleLevel].Add(ilItem);
@@ -476,7 +697,8 @@ namespace TwilightReplay
                     IsValid = false,
                     InvalidReasons = SegmentManifest.CloneStrings(manifest.invalidReasons),
                     CanExportSingleLevel = false,
-                    CreatedUtc = manifest.createdUtc
+                    CreatedUtc = manifest.createdUtc,
+                    FormattedDate = entry.FormattedDate
                 });
                 return;
             }
@@ -506,7 +728,8 @@ namespace TwilightReplay
                             IsValid = true,
                             InvalidReasons = new string[0],
                             CanExportSingleLevel = false,
-                            CreatedUtc = manifest.createdUtc
+                            CreatedUtc = manifest.createdUtc,
+                            FormattedDate = entry.FormattedDate
                         });
                     }
                 }
@@ -525,7 +748,8 @@ namespace TwilightReplay
                         IsValid = true,
                         InvalidReasons = new string[0],
                         CanExportSingleLevel = false,
-                        CreatedUtc = manifest.createdUtc
+                        CreatedUtc = manifest.createdUtc,
+                        FormattedDate = entry.FormattedDate
                     });
                 }
             }
@@ -554,7 +778,8 @@ namespace TwilightReplay
                 IsValid = true,
                 InvalidReasons = new string[0],
                 CanExportSingleLevel = false,
-                CreatedUtc = manifest.createdUtc
+                CreatedUtc = manifest.createdUtc,
+                FormattedDate = entry.FormattedDate
             });
         }
 
@@ -662,7 +887,54 @@ namespace TwilightReplay
             return candidate;
         }
 
-        private static long ParseUtcTicks(string createdUtc, string filePath)
+        private static string NormalizePathKey(string path)
+        {
+            if (string.IsNullOrEmpty(path))
+                return string.Empty;
+
+            string full;
+            try
+            {
+                full = Path.GetFullPath(path);
+            }
+            catch
+            {
+                full = path;
+            }
+
+            string root = null;
+            try
+            {
+                root = Path.GetPathRoot(full);
+            }
+            catch
+            {
+                // Keep root null and preserve at least one character when trimming.
+            }
+
+            int end = full.Length;
+            int minLength = !string.IsNullOrEmpty(root) ? root.Length : 1;
+            while (end > minLength &&
+                (full[end - 1] == Path.DirectorySeparatorChar || full[end - 1] == Path.AltDirectorySeparatorChar))
+            {
+                end--;
+            }
+
+            return end == full.Length ? full : full.Substring(0, end);
+        }
+
+        private static string FormatDateShort(long createdUtcTicks, string createdUtc)
+        {
+            if (createdUtcTicks > 0L)
+                return new DateTime(createdUtcTicks, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
+
+            if (!string.IsNullOrEmpty(createdUtc))
+                return createdUtc.Length > 16 ? createdUtc.Substring(0, 16) : createdUtc;
+
+            return "-";
+        }
+
+        private static long ParseUtcTicks(string createdUtc, long fallbackLastWriteTicks)
         {
             DateTime dt;
             if (!string.IsNullOrEmpty(createdUtc) &&
@@ -671,14 +943,7 @@ namespace TwilightReplay
                 return dt.Ticks;
             }
 
-            try
-            {
-                return File.GetLastWriteTimeUtc(filePath).Ticks;
-            }
-            catch
-            {
-                return 0L;
-            }
+            return fallbackLastWriteTicks;
         }
 
         private void RaiseLibraryChanged()

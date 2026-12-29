@@ -47,3 +47,8 @@ Part of the [TwilightReplay Specification](README.md). Covers **R5**.
     (`segments.Count == 1`, `totalDurationMs = segmentDurationMs`), and writes
     a new standalone `.twr` file atomically to the replays directory, then
     refreshes the index.
+- **Indexing & Caching**
+  - The Replay Library caches parsed manifests by file path, size, and
+    last-write timestamp during refreshes and applies incremental index updates
+    on save, delete, and single-level export so large replay folders refresh
+    without re-reading unchanged files.

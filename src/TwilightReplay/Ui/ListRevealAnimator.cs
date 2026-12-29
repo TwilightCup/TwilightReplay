@@ -38,6 +38,11 @@ namespace TwilightReplay
         private bool _active;
 
         /// <summary>
+        /// Gets whether a staggered reveal animation is currently running.
+        /// </summary>
+        public bool IsActive { get { return _active; } }
+
+        /// <summary>
         /// Resets any in-flight reveal pass and prepares a fresh staggered animation.
         /// </summary>
         public void Begin(
@@ -182,7 +187,11 @@ namespace TwilightReplay
                 _active = false;
         }
 
-        private void OnDisable()
+        /// <summary>
+        /// Immediately snaps all unfinished entries to their final resting position
+        /// and full opacity, stopping the active reveal pass.
+        /// </summary>
+        public void FinishImmediately()
         {
             if (!_active)
                 return;
@@ -203,6 +212,11 @@ namespace TwilightReplay
                 _entries[i] = entry;
             }
             _active = false;
+        }
+
+        private void OnDisable()
+        {
+            FinishImmediately();
         }
     }
 }

@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using HSRTimer;
@@ -376,19 +377,13 @@ namespace TwilightReplay
         }
 
         /// <summary>
-        /// Creates a clean flat dark-styled uGUI button with hover/press/disabled colors.
-        /// Ideal for compact toolbars, category tabs, and list rows.
+        /// Creates a flat styled row button without a child label GameObject.
+        /// Intended for multi-column virtualized rows that populate their own content.
         /// </summary>
-        public static Button CreateStyledButton(
+        public static Button CreateStyledRowButton(
             string name,
             Transform parent,
-            string text,
-            float fontSize,
-            Color normalBg,
-            Color textColor,
-            out TextMeshProUGUI label,
-            TextAlignmentOptions alignment = TextAlignmentOptions.Center,
-            bool bold = false)
+            Color normalBg)
         {
             GameObject go = NewUiObject(name, parent);
             var img = go.AddComponent<RawImage>();
@@ -414,9 +409,27 @@ namespace TwilightReplay
             btn.navigation = nav;
             go.AddComponent<NonStickyButtonHandler>();
 
-            label = CreateLabel("Label", go.transform, text, fontSize, textColor, alignment, bold);
-            Stretch(label.rectTransform, 8f, 2f, 8f, 2f);
+            return btn;
+        }
 
+        /// <summary>
+        /// Creates a clean flat dark-styled uGUI button with hover/press/disabled colors.
+        /// Ideal for compact toolbars, category tabs, and list rows.
+        /// </summary>
+        public static Button CreateStyledButton(
+            string name,
+            Transform parent,
+            string text,
+            float fontSize,
+            Color normalBg,
+            Color textColor,
+            out TextMeshProUGUI label,
+            TextAlignmentOptions alignment = TextAlignmentOptions.Center,
+            bool bold = false)
+        {
+            Button btn = CreateStyledRowButton(name, parent, normalBg);
+            label = CreateLabel("Label", btn.transform, text, fontSize, textColor, alignment, bold);
+            Stretch(label.rectTransform, 8f, 2f, 8f, 2f);
             return btn;
         }
 
@@ -615,7 +628,8 @@ namespace TwilightReplay
             float spacing,
             RectOffset padding,
             out RectTransform content,
-            bool smoothScroll = false)
+            bool smoothScroll = false,
+            bool addScrollbar = false)
         {
             GameObject root = NewUiObject(name, parent);
             var bg = root.AddComponent<RawImage>();
@@ -661,7 +675,132 @@ namespace TwilightReplay
 
             scroll.viewport = vpRt;
             scroll.content = content;
+            if (addScrollbar)
+                AttachVerticalScrollbar(scroll, vpRt, root.transform);
+
             return scroll;
+        }
+
+        /// <summary>
+        /// Builds a vertically scrollable container tailored for <see cref="VirtualListView"/>,
+        /// omitting <see cref="VerticalLayoutGroup"/> and <see cref="ContentSizeFitter"/> on
+        /// the content transform so row slots can be positioned directly.
+        /// </summary>
+        public static ScrollRect CreateVirtualScrollView(
+            string name,
+            Transform parent,
+            Color backgroundColor,
+            out RectTransform content,
+            bool smoothScroll = true,
+            bool addScrollbar = true)
+        {
+            GameObject root = NewUiObject(name, parent);
+            var bg = root.AddComponent<RawImage>();
+            bg.texture = Texture2D.whiteTexture;
+            bg.color = backgroundColor;
+            bg.raycastTarget = true;
+
+            ScrollRect scroll = smoothScroll
+                ? (ScrollRect)root.AddComponent<SmoothScrollRect>()
+                : root.AddComponent<ScrollRect>();
+            scroll.horizontal = false;
+            scroll.vertical = true;
+            scroll.movementType = ScrollRect.MovementType.Clamped;
+            scroll.scrollSensitivity = 32f;
+
+            GameObject viewport = NewUiObject("Viewport", root.transform);
+            RectTransform vpRt = viewport.GetComponent<RectTransform>();
+            vpRt.pivot = new Vector2(0f, 1f);
+            vpRt.anchorMin = Vector2.zero;
+            vpRt.anchorMax = Vector2.one;
+            vpRt.offsetMin = Vector2.zero;
+            vpRt.offsetMax = Vector2.zero;
+            var vpImg = viewport.AddComponent<RawImage>();
+            vpImg.texture = Texture2D.whiteTexture;
+            vpImg.color = new Color(0f, 0f, 0f, 0f);
+            vpImg.raycastTarget = true;
+            viewport.AddComponent<RectMask2D>();
+
+            GameObject contentGo = NewUiObject("Content", viewport.transform);
+            content = contentGo.GetComponent<RectTransform>();
+            content.anchorMin = new Vector2(0f, 1f);
+            content.anchorMax = new Vector2(1f, 1f);
+            content.pivot = new Vector2(0.5f, 1f);
+            content.anchoredPosition = Vector2.zero;
+            content.sizeDelta = Vector2.zero;
+
+            scroll.viewport = vpRt;
+            scroll.content = content;
+            if (addScrollbar)
+                AttachVerticalScrollbar(scroll, vpRt, root.transform);
+
+            return scroll;
+        }
+
+        private static void AttachVerticalScrollbar(ScrollRect scroll, RectTransform vpRt, Transform root)
+        {
+            // Pivot at top-left so AutoHideAndExpandViewport shrinks cleanly from the right edge.
+            vpRt.pivot = new Vector2(0f, 1f);
+            vpRt.anchorMin = Vector2.zero;
+            vpRt.anchorMax = Vector2.one;
+            vpRt.offsetMin = Vector2.zero;
+            vpRt.offsetMax = Vector2.zero;
+
+            Scrollbar scrollbar = CreateVerticalScrollbar(root);
+            scroll.verticalScrollbar = scrollbar;
+            scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHideAndExpandViewport;
+            scroll.verticalScrollbarSpacing = 4f;
+        }
+
+        private static Scrollbar CreateVerticalScrollbar(Transform parent, float width = 8f)
+        {
+            GameObject trackGo = NewUiObject("Scrollbar", parent);
+            RectTransform trackRt = trackGo.GetComponent<RectTransform>();
+            trackRt.anchorMin = new Vector2(1f, 0f);
+            trackRt.anchorMax = new Vector2(1f, 1f);
+            trackRt.pivot = new Vector2(1f, 1f);
+            trackRt.sizeDelta = new Vector2(width, 0f);
+            trackRt.anchoredPosition = Vector2.zero;
+
+            var trackImg = trackGo.AddComponent<RawImage>();
+            trackImg.texture = Texture2D.whiteTexture;
+            trackImg.color = new Color(0f, 0f, 0f, 0.22f);
+            trackImg.raycastTarget = true;
+
+            GameObject slidingGo = NewUiObject("SlidingArea", trackGo.transform);
+            RectTransform slidingRt = slidingGo.GetComponent<RectTransform>();
+            Stretch(slidingRt, 0f, 2f, 0f, 2f);
+
+            GameObject handleGo = NewUiObject("Handle", slidingGo.transform);
+            RectTransform handleRt = handleGo.GetComponent<RectTransform>();
+            Stretch(handleRt);
+            var handleImg = handleGo.AddComponent<RawImage>();
+            handleImg.texture = Texture2D.whiteTexture;
+            handleImg.color = Color.white;
+            handleImg.raycastTarget = true;
+
+            var scrollbar = trackGo.AddComponent<Scrollbar>();
+            scrollbar.direction = Scrollbar.Direction.BottomToTop;
+            scrollbar.handleRect = handleRt;
+            scrollbar.targetGraphic = handleImg;
+            scrollbar.transition = Selectable.Transition.ColorTint;
+
+            Color normalColor = new Color(1f, 1f, 1f, 0.36f);
+            ColorBlock colors = scrollbar.colors;
+            colors.normalColor = normalColor;
+            colors.highlightedColor = new Color(1f, 1f, 1f, 0.65f);
+            colors.pressedColor = new Color(1f, 1f, 1f, 0.85f);
+            colors.disabledColor = new Color(1f, 1f, 1f, 0.15f);
+            colors.colorMultiplier = 1f;
+            colors.fadeDuration = 0.10f;
+            scrollbar.colors = colors;
+            handleImg.CrossFadeColor(normalColor, 0f, true, true);
+
+            Navigation nav = scrollbar.navigation;
+            nav.mode = Navigation.Mode.None;
+            scrollbar.navigation = nav;
+
+            return scrollbar;
         }
 
         /// <summary>
@@ -686,8 +825,12 @@ namespace TwilightReplay
             if (string.IsNullOrEmpty(createdUtc))
                 return "-";
             DateTime dt;
-            if (DateTime.TryParse(createdUtc, out dt))
-                return dt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+            if (DateTime.TryParse(
+                createdUtc,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal,
+                out dt))
+                return dt.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
             return createdUtc.Length > 16 ? createdUtc.Substring(0, 16) : createdUtc;
         }
 
@@ -755,6 +898,7 @@ namespace TwilightReplay
 
         private bool _hasTarget;
         private float _targetY;
+        private bool _applyingSmooth;
 
         public void ResetToTop()
         {
@@ -763,15 +907,71 @@ namespace TwilightReplay
             StopMovement();
             if (content != null)
             {
+                bool prev = _applyingSmooth;
+                _applyingSmooth = true;
+                try
+                {
+                    Vector2 pos = content.anchoredPosition;
+                    pos.y = 0f;
+                    content.anchoredPosition = pos;
+                }
+                finally
+                {
+                    _applyingSmooth = prev;
+                }
+            }
+        }
+
+        public void ScrollToY(float y)
+        {
+            _hasTarget = false;
+            StopMovement();
+            if (content == null)
+                return;
+
+            float clampedY = Mathf.Clamp(y, 0f, GetMaxScrollY());
+            _targetY = clampedY;
+            bool prev = _applyingSmooth;
+            _applyingSmooth = true;
+            try
+            {
                 Vector2 pos = content.anchoredPosition;
-                pos.y = 0f;
+                pos.y = clampedY;
                 content.anchoredPosition = pos;
+            }
+            finally
+            {
+                _applyingSmooth = prev;
+            }
+        }
+
+        protected override void SetNormalizedPosition(float value, int axis)
+        {
+            if (axis == 1 && !_applyingSmooth)
+                _hasTarget = false;
+            base.SetNormalizedPosition(value, axis);
+        }
+
+        protected override void LateUpdate()
+        {
+            // Scrollbar value sync in base.LateUpdate() echoes back through SetNormalizedPosition;
+            // keep _applyingSmooth set so smooth wheel animation is not cancelled by its own update.
+            bool prev = _applyingSmooth;
+            _applyingSmooth = true;
+            try
+            {
+                base.LateUpdate();
+            }
+            finally
+            {
+                _applyingSmooth = prev;
             }
         }
 
         protected override void OnDisable()
         {
             _hasTarget = false;
+            _applyingSmooth = false;
             base.OnDisable();
         }
 
@@ -829,6 +1029,7 @@ namespace TwilightReplay
             _targetY = Mathf.Clamp(_targetY - deltaY * scrollSensitivity, 0f, maxY);
             _hasTarget = true;
             StopMovement();
+            ClearChildSelection();
         }
 
         private void Update()
@@ -844,7 +1045,16 @@ namespace TwilightReplay
                 if (Mathf.Abs(resetPos.y) > 0.01f)
                 {
                     resetPos.y = 0f;
-                    content.anchoredPosition = resetPos;
+                    bool prev = _applyingSmooth;
+                    _applyingSmooth = true;
+                    try
+                    {
+                        content.anchoredPosition = resetPos;
+                    }
+                    finally
+                    {
+                        _applyingSmooth = prev;
+                    }
                 }
                 return;
             }
@@ -862,7 +1072,16 @@ namespace TwilightReplay
             }
 
             pos.y = nextY;
-            content.anchoredPosition = pos;
+            bool wasApplying = _applyingSmooth;
+            _applyingSmooth = true;
+            try
+            {
+                content.anchoredPosition = pos;
+            }
+            finally
+            {
+                _applyingSmooth = wasApplying;
+            }
         }
 
         private float GetMaxScrollY()

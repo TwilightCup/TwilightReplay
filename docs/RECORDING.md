@@ -14,12 +14,12 @@ Part of the [TwilightReplay Specification](README.md). Covers **R3**.
     playing back a replay, recording starts automatically on every playable
     level entry (excluding the Credits epilogue `InEpilogueSegment`).
 - **R3.2 Save Policies (`SavePolicy`)**
-  - **`SaveOnAnyPass`** (default): when a recording session finalizes, save a
+  - **`SaveOnAnyPass`**: when a recording session finalizes, save a
     `.twr` file if at least one level was completed
     (`completedSegments.Count >= 1`). Invalid runs ARE saved, flagged
     `IsValid = false` with recorded `InvalidReasons`, and routed to the
     `Invalid` category.
-  - **`SaveOnPb`**: when a recording session finalizes, save a `.twr` file ONLY
+  - **`SaveOnPb`** (default): when a recording session finalizes, save a `.twr` file ONLY
     if a valid completed run (or valid completed prefix prior to invalidation)
     broke at least one IL PB (`IsNewIlPb`) OR at least one Mansion-starting
     consecutive prefix PB (`IsNewMlPrefixPb`). Invalid runs never trigger

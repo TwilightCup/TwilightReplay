@@ -44,6 +44,9 @@ namespace TwilightReplay
         public string ShortId;
         public ReplayManifest Manifest;
         public long CreatedUtcTicks;
+        public long FileLength;
+        public long FileLastWriteUtcTicks;
+        public string FormattedDate;
     }
 
     /// <summary>
@@ -64,6 +67,7 @@ namespace TwilightReplay
         public string[] InvalidReasons;
         public bool CanExportSingleLevel;
         public string CreatedUtc;
+        public string FormattedDate;
     }
 
     /// <summary>

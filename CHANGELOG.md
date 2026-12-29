@@ -20,4 +20,7 @@ This file contains user-facing release notes for TwilightReplay. Only changes th
   - Fixed 1-frame timing and Wake Up Time synchronization offsets during replay recording and playback so per-frame segment time, level-end time, and wake-up time match live `HSRTimer` display.
   - Added vanilla-faithful inter-level transition playback for multi-level replays (`Level.CompleteLevel` / `DisableOnExit` without loading `"Empty"`), with concurrent background next-level preloading, tail-frame waiting when loading takes longer than recording, and vanilla loading indicator synchronization.
   - Fixed Wake Up Time replay recording so consecutive respawns or checkpoint reloads before waking up preserve the initial clear frame instead of showing the previous wake-up time during playback.
+  - Changed the default save policy to `Save on PB` (`SaveOnPb`) so casual non-PB passes do not accumulate unbounded replay files unless `Save on any pass` is explicitly enabled.
+  - Added virtualized scrolling, smooth wheel scrolling, and auto-hiding scrollbars to both the `LevelSelectMenu2` replay overlay and `ReplaysMenu` lists (including the category/level sidebar), keeping browsing responsive with hundreds or thousands of replays.
+  - Optimized replay library indexing with incremental updates and file-metadata manifest caching so opening `ReplaysMenu` and saving, exporting, or deleting replays stay fast even with large replay folders.
 - **Contributors:** _To be filled from PRs merged into dev._

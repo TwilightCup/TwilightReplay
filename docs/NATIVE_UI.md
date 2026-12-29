@@ -18,12 +18,13 @@ Part of the [TwilightReplay Specification](README.md). Covers **R7**.
       empty) so it never overlaps the level name.
     - Automatically refreshes whenever `boundLevel` changes (`BindLevel` /
       `SelectItem` / `Rebind`).
-    - Displays local single-level replays mapped to that level, showing
-      valid-only rank (`#N`, skipping invalid runs), player name, segment time,
-      and Tag category (invalid runs highlighted); rows animate in sequentially
-      from top to bottom with a fade and slight right-to-left slide on load
-      (fade-only when a single item is shown), and clicking an item launches
-      single-level playback immediately.
+    - Displays local single-level replays mapped to that level using
+      virtualized row recycling with a vertical scrollbar and smooth wheel
+      scrolling, showing valid-only rank (`#N`, skipping invalid runs), player
+      name, segment time, and Tag category (invalid runs highlighted); visible
+      rows animate in sequentially from top to bottom with a fade and slight
+      right-to-left slide on load (fade-only when a single item is shown), and
+      clicking an item launches single-level playback immediately.
     - Places Tag filter and Sort mode buttons directly below the bottom-left
       edge of the preview area; their state stays synchronized with
       `ReplaysMenu` and filters/sorts the level-select replay list live.
@@ -43,23 +44,26 @@ Part of the [TwilightReplay Specification](README.md). Covers **R7**.
     `OnTansitionedIn`).
   - Layout:
     - **Left Column — Categories**:
-      - Multi-Level categories: `Any%`, `Steam%`, `Dark%`, `Aztec%`, `Misc`,
-        `Invalid`.
-      - Single-Level section: list of levels that have local replays (using
-        localized/display level names).
+      - Virtualized scrollable sidebar with smooth wheel scrolling and a
+        vertical scrollbar:
+        - Multi-Level categories: `Any%`, `Steam%`, `Dark%`, `Aztec%`, `Misc`,
+          `Invalid`.
+        - Single-Level section: list of levels that have local replays (using
+          localized/display level names).
     - **Center/Right Column — Replay List & Details**:
       - Filter bar: Tag filter cycle (`All`, `Any`, `Selected` — where `All`
         shows all replays, `Any` shows untagged `"Any"` replays, and `Selected`
         filters by the currently enabled tag combination in `HSRTimer`,
         updating live when `HSRTimer` tags change) and Sort toggle
         (`Fastest Time` / `Newest Date`).
-      - Scrollable replay list showing: valid-only rank (`#N`, blank header,
-        skipping invalid runs), Player Name, formatted Time (endpoint
-        cumulative time for prefix-included ML items; level segment time for IL
-        items), Tag Category, and Date (invalid runs highlighted in the list
-        and detailed in the action bar), animating rows in sequentially from
-        top to bottom with a fade and slight right-to-left slide whenever the
-        list loads (fade-only when a single item is shown).
+      - Scrollable replay list using virtualized row recycling with smooth wheel
+        scrolling and a vertical scrollbar, showing: valid-only rank (`#N`,
+        blank header, skipping invalid runs), Player Name, formatted Time
+        (endpoint cumulative time for prefix-included ML items; level segment
+        time for IL items), Tag Category, and Date (invalid runs highlighted in
+        the list and detailed in the action bar), animating visible rows in
+        sequentially from top to bottom with a fade and slight right-to-left
+        slide whenever the list loads (fade-only when a single item is shown).
       - Detail/Action bar for the selected replay:
         - **Play** (single-level or multi-level depending on active view)
         - **Export Single Level** (visible when viewing an IL entry projected

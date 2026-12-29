@@ -26,7 +26,7 @@ namespace TwilightReplay
         public const float MaxOrbitSensitivity = 10f;
 
         public bool RecordingEnabled = true;
-        public SavePolicy SavePolicy = SavePolicy.SaveOnAnyPass;
+        public SavePolicy SavePolicy = SavePolicy.SaveOnPb;
         public string PlayerNameOverride = "";
         public string ReplaysDirectory = "replays";
         public float FreecamSpeed = 12f;
@@ -275,7 +275,7 @@ namespace TwilightReplay
         public void ResetDefaults()
         {
             RecordingEnabled = true;
-            SavePolicy = SavePolicy.SaveOnAnyPass;
+            SavePolicy = SavePolicy.SaveOnPb;
             PlayerNameOverride = "";
             ReplaysDirectory = "replays";
             FreecamSpeed = 12f;
@@ -316,7 +316,7 @@ namespace TwilightReplay
 
         private static bool TryParseSavePolicy(string value, out SavePolicy result)
         {
-            result = SavePolicy.SaveOnAnyPass;
+            result = SavePolicy.SaveOnPb;
             if (string.IsNullOrEmpty(value)) return false;
 
             string lower = value.Trim().ToLowerInvariant();

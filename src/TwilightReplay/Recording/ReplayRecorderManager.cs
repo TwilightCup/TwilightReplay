@@ -784,7 +784,7 @@ namespace TwilightReplay
 
             SavePolicy policy = ConfigService.Instance != null
                 ? ConfigService.Instance.Settings.SavePolicy
-                : SavePolicy.SaveOnAnyPass;
+                : SavePolicy.SaveOnPb;
 
             List<ActiveSegmentBuffer> toSave = SelectSegmentsToSave(_completedSegments, policy);
             if (ReplayLog.IsDebugEnabled)
@@ -950,7 +950,7 @@ namespace TwilightReplay
                            (allValid ? "" : ", INVALID") + ").");
 
             if (ReplayLibrary.Instance != null)
-                ReplayLibrary.Instance.NotifySaved();
+                ReplayLibrary.Instance.NotifySaved(path, manifest);
         }
 
         private void ClearSession()

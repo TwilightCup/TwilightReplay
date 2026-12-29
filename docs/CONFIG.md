@@ -20,7 +20,7 @@ Part of the [TwilightReplay Specification](README.md). Covers **R8**.
     to defaults).
   - Options exposed in the tab:
     - `RecordingEnabled` (`bool`, default `true`)
-    - `SavePolicy` (`SaveOnAnyPass` | `SaveOnPb`, default `SaveOnAnyPass`)
+    - `SavePolicy` (`SaveOnAnyPass` | `SaveOnPb`, default `SaveOnPb`)
     - `PlayerNameOverride` (`string`, default `""` — blank uses Steam persona
       name)
     - `ReplaysDirectory` (`string`, default `"replays"` relative to

@@ -18,7 +18,28 @@ namespace TwilightReplay
             out string exportedPath,
             out string error)
         {
+            ReplayManifest exportedManifest;
+            return ExportSingleLevel(
+                sourcePath,
+                sourceManifest,
+                segmentIndex,
+                outputDirectory,
+                out exportedPath,
+                out exportedManifest,
+                out error);
+        }
+
+        public static bool ExportSingleLevel(
+            string sourcePath,
+            ReplayManifest sourceManifest,
+            int segmentIndex,
+            string outputDirectory,
+            out string exportedPath,
+            out ReplayManifest exportedManifest,
+            out string error)
+        {
             exportedPath = null;
+            exportedManifest = null;
             error = null;
 
             if (string.IsNullOrEmpty(sourcePath) || !File.Exists(sourcePath))
@@ -104,6 +125,7 @@ namespace TwilightReplay
                 return false;
 
             exportedPath = targetPath;
+            exportedManifest = outManifest;
             ReplayLog.Info("TwilightReplay: exported single-level replay to " + targetPath);
             return true;
         }

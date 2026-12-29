@@ -27,6 +27,8 @@ namespace TwilightReplay
         private const float RowHeight = 36f;
         private const float RowSpacing = 3f;
         private const float ListVerticalPadding = 4f;
+        private const float SidebarRowHeight = 32f;
+        private const float SidebarRowSpacing = 4f;
         private const float RevealSlideOffsetX = 28f;
         private const float RevealItemDuration = 0.24f;
         private const float RevealStaggerDelay = 0.032f;
@@ -41,6 +43,7 @@ namespace TwilightReplay
         private ReplayBrowseCategory _activeCategory = ReplayBrowseCategory.AnyPercent;
         private string _activeLevelKey;
         private List<ReplayProjectedItem> _currentItems = new List<ReplayProjectedItem>();
+        private int[] _currentRanks = new int[0];
         private int _selectedIndex = -1;
         private float _lastClickTime = -10f;
         private int _lastClickedIndex = -1;
@@ -51,8 +54,10 @@ namespace TwilightReplay
         private TextMeshProUGUI _sortLabel;
 
         private RectTransform _categoryContent;
+        private VirtualListView _sidebarView;
         private ScrollRect _listScroll;
         private RectTransform _listContent;
+        private VirtualListView _listView;
         private ListRevealAnimator _listReveal;
         private TextMeshProUGUI _emptyListText;
 
@@ -64,16 +69,31 @@ namespace TwilightReplay
         private Button _confirmDeleteBtn;
         private Button _cancelDeleteBtn;
 
-        private struct SidebarButtonVisual
+        private enum SidebarEntryKind
         {
-            public Button Button;
-            public TextMeshProUGUI Label;
-            public bool IsSingleLevel;
+            Header,
+            MultiCategory,
+            SingleLevel,
+            EmptyNotice
+        }
+
+        private struct SidebarEntry
+        {
+            public SidebarEntryKind Kind;
+            public string Label;
             public ReplayBrowseCategory Category;
             public string LevelKey;
         }
 
-        private struct RowVisual
+        private sealed class SidebarRowView
+        {
+            public TextMeshProUGUI HeaderLabel;
+            public Button Button;
+            public TextMeshProUGUI ButtonLabel;
+            public int BoundIndex = -1;
+        }
+
+        private sealed class ReplayRowView
         {
             public Button Button;
             public TextMeshProUGUI Rank;
@@ -81,10 +101,10 @@ namespace TwilightReplay
             public TextMeshProUGUI Time;
             public TextMeshProUGUI Tag;
             public TextMeshProUGUI Date;
+            public int BoundIndex = -1;
         }
 
-        private readonly List<SidebarButtonVisual> _sidebarButtons = new List<SidebarButtonVisual>();
-        private readonly List<RowVisual> _rows = new List<RowVisual>();
+        private readonly List<SidebarEntry> _sidebarEntries = new List<SidebarEntry>();
 
         private void Awake()
         {
@@ -178,7 +198,9 @@ namespace TwilightReplay
             _confirmDeleteOpen = false;
             if (!_built || !gameObject.activeInHierarchy)
                 return;
-            RebuildAll(0f, true);
+            RefreshFilterButtons();
+            RebuildReplayList(0f, true);
+            UpdateActionBar();
         }
 
         private void BuildOnce()
@@ -267,16 +289,31 @@ namespace TwilightReplay
             hlg.childForceExpandHeight = true;
 
             // Left column: Categories
-            ScrollRect catScroll = UiUtil.CreateVerticalScrollView(
+            ScrollRect catScroll = UiUtil.CreateVirtualScrollView(
                 "CategoriesScroll",
                 body.transform,
                 new Color(0f, 0f, 0f, 0.22f),
-                4f,
-                new RectOffset(6, 6, 6, 6),
-                out _categoryContent);
+                out _categoryContent,
+                true,
+                true);
+            catScroll.scrollSensitivity = 64f;
             var catLe = catScroll.gameObject.AddComponent<LayoutElement>();
             catLe.preferredWidth = 250f;
             catLe.minWidth = 250f;
+            _sidebarView = catScroll.gameObject.AddComponent<VirtualListView>();
+            _sidebarView.Initialize(
+                catScroll,
+                _categoryContent,
+                SidebarRowHeight,
+                SidebarRowSpacing,
+                6f,
+                6f,
+                6f,
+                6f,
+                CreateSidebarRowSlot,
+                BindSidebarRow,
+                2,
+                18);
 
             // Right column: Header + List + Detail/Action Bar
             GameObject rightCol = UiUtil.NewUiObject("RightColumn", body.transform);
@@ -290,20 +327,39 @@ namespace TwilightReplay
 
             BuildListHeader(rightCol.transform);
 
-            int listPad = Mathf.RoundToInt(ListVerticalPadding);
-            _listScroll = UiUtil.CreateVerticalScrollView(
+            _listScroll = UiUtil.CreateVirtualScrollView(
                 "ReplayListScroll",
                 rightCol.transform,
                 new Color(0f, 0f, 0f, 0.22f),
-                RowSpacing,
-                new RectOffset(listPad, listPad, listPad, listPad),
-                out _listContent);
+                out _listContent,
+                true,
+                true);
+            _listScroll.scrollSensitivity = 80f;
             _listScroll.gameObject.AddComponent<LayoutElement>().flexibleHeight = 1f;
+            _listView = _listScroll.gameObject.AddComponent<VirtualListView>();
             _listReveal = _listScroll.gameObject.AddComponent<ListRevealAnimator>();
+            _listView.Initialize(
+                _listScroll,
+                _listContent,
+                RowHeight,
+                RowSpacing,
+                ListVerticalPadding,
+                ListVerticalPadding,
+                ListVerticalPadding,
+                ListVerticalPadding,
+                CreateReplayRowSlot,
+                BindReplayRow,
+                2,
+                28);
 
-            _emptyListText = UiUtil.CreateLabel("EmptyText", _listContent, "", 18f,
+            _emptyListText = UiUtil.CreateLabel("EmptyText", _listScroll.viewport, "", 18f,
                 new Color(1f, 1f, 1f, 0.72f), TextAlignmentOptions.Center);
-            _emptyListText.gameObject.AddComponent<LayoutElement>().preferredHeight = 60f;
+            RectTransform emptyRt = _emptyListText.rectTransform;
+            emptyRt.anchorMin = new Vector2(0f, 1f);
+            emptyRt.anchorMax = new Vector2(1f, 1f);
+            emptyRt.pivot = new Vector2(0.5f, 1f);
+            emptyRt.offsetMin = new Vector2(ListVerticalPadding, -ListVerticalPadding - 60f);
+            emptyRt.offsetMax = new Vector2(-ListVerticalPadding, -ListVerticalPadding);
 
             BuildDetailAndActions(rightCol.transform);
         }
@@ -428,130 +484,214 @@ namespace TwilightReplay
         private void RebuildAll(float initialRevealDelay = 0f, bool resetScroll = false)
         {
             RefreshFilterButtons();
-            RebuildCategorySidebar();
+            RebuildCategorySidebar(false);
             RebuildReplayList(initialRevealDelay, resetScroll);
             UpdateActionBar();
         }
 
-        private void RebuildCategorySidebar()
+        private void RebuildCategorySidebar(bool resetScroll = false)
         {
-            for (int i = _categoryContent.childCount - 1; i >= 0; i--)
-            {
-                GameObject childGo = _categoryContent.GetChild(i).gameObject;
-                childGo.SetActive(false);
-                Destroy(childGo);
-            }
-            _sidebarButtons.Clear();
+            _sidebarEntries.Clear();
 
             ReplayLibrary lib = ReplayLibrary.Instance;
 
-            AddSidebarHeader("Multi-Level");
+            _sidebarEntries.Add(new SidebarEntry
+            {
+                Kind = SidebarEntryKind.Header,
+                Label = "Multi-Level"
+            });
             for (int i = 0; i < MultiLevelCategories.Length; i++)
             {
                 ReplayBrowseCategory cat = MultiLevelCategories[i];
-                bool active = !_viewingSingleLevel && _activeCategory == cat;
-                string label = GetCategoryDisplayName(cat);
-                AddSidebarButton(label, active, false, cat, null, () =>
+                _sidebarEntries.Add(new SidebarEntry
                 {
-                    _viewingSingleLevel = false;
-                    _activeCategory = cat;
-                    _confirmDeleteOpen = false;
-                    _selectedIndex = -1;
-                    UpdateSidebarHighlights();
-                    RebuildReplayList(0f, true);
-                    UpdateActionBar();
+                    Kind = SidebarEntryKind.MultiCategory,
+                    Label = GetCategoryDisplayName(cat),
+                    Category = cat
                 });
             }
 
-            AddSidebarHeader("Single-Level");
+            _sidebarEntries.Add(new SidebarEntry
+            {
+                Kind = SidebarEntryKind.Header,
+                Label = "Single-Level"
+            });
             List<SingleLevelCatalogEntry> levels = lib.GetSingleLevelEntries();
             if (levels.Count == 0)
             {
-                TextMeshProUGUI empty = UiUtil.CreateLabel("EmptyIl", _categoryContent,
-                    "No single-level replays available yet.", 14f, new Color(1f, 1f, 1f, 0.65f));
-                empty.enableWordWrapping = true;
-                empty.gameObject.AddComponent<LayoutElement>().preferredHeight = 40f;
+                _sidebarEntries.Add(new SidebarEntry
+                {
+                    Kind = SidebarEntryKind.EmptyNotice,
+                    Label = "No single-level replays available yet."
+                });
             }
             else
             {
                 for (int i = 0; i < levels.Count; i++)
                 {
                     SingleLevelCatalogEntry entry = levels[i];
-                    bool active = _viewingSingleLevel &&
-                                  string.Equals(_activeLevelKey, entry.LevelKey, StringComparison.OrdinalIgnoreCase);
-                    string label = entry.DisplayName;
-                    string capturedKey = entry.LevelKey;
-                    AddSidebarButton(label, active, true, ReplayBrowseCategory.SingleLevel, capturedKey, () =>
+                    _sidebarEntries.Add(new SidebarEntry
                     {
-                        _viewingSingleLevel = true;
-                        _activeLevelKey = capturedKey;
-                        _confirmDeleteOpen = false;
-                        _selectedIndex = -1;
-                        UpdateSidebarHighlights();
-                        RebuildReplayList(0f, true);
-                        UpdateActionBar();
+                        Kind = SidebarEntryKind.SingleLevel,
+                        Label = entry.DisplayName,
+                        Category = ReplayBrowseCategory.SingleLevel,
+                        LevelKey = entry.LevelKey
                     });
                 }
             }
+
+            if (_sidebarView != null)
+                _sidebarView.SetItemCount(_sidebarEntries.Count, resetScroll, true);
         }
 
-        private void AddSidebarHeader(string text)
+        private VirtualRowSlot CreateSidebarRowSlot(Transform parent, int poolIdx)
         {
-            TextMeshProUGUI hdr = UiUtil.CreateLabel("CatSection", _categoryContent, text, 14f,
-                new Color(1f, 1f, 1f, 0.86f), TextAlignmentOptions.Left, true);
-            hdr.gameObject.AddComponent<LayoutElement>().preferredHeight = 26f;
-        }
+            GameObject slotGo = UiUtil.NewUiObject("SidebarSlot_" + poolIdx, parent);
+            RectTransform slotRt = slotGo.GetComponent<RectTransform>();
 
-        private void AddSidebarButton(
-            string text,
-            bool active,
-            bool isSingleLevel,
-            ReplayBrowseCategory category,
-            string levelKey,
-            Action onClick)
-        {
-            TextMeshProUGUI lbl;
-            Button btn = UiUtil.CreateNativeButton("CatBtn", _categoryContent, text, 18f,
-                out lbl, TextAlignmentOptions.Left, true, active);
-            btn.gameObject.AddComponent<LayoutElement>().preferredHeight = 32f;
-            btn.onClick.AddListener(() => onClick());
-            _sidebarButtons.Add(new SidebarButtonVisual
+            TextMeshProUGUI headerLbl = UiUtil.CreateLabel(
+                "Header",
+                slotGo.transform,
+                "",
+                14f,
+                new Color(1f, 1f, 1f, 0.86f),
+                TextAlignmentOptions.Left,
+                true);
+            UiUtil.Stretch(headerLbl.rectTransform);
+            headerLbl.enableWordWrapping = true;
+
+            TextMeshProUGUI btnLbl;
+            Button btn = UiUtil.CreateNativeButton(
+                "CatBtn",
+                slotGo.transform,
+                "",
+                18f,
+                out btnLbl,
+                TextAlignmentOptions.Left,
+                true,
+                false);
+            UiUtil.Stretch(btn.GetComponent<RectTransform>());
+
+            var view = new SidebarRowView
             {
+                HeaderLabel = headerLbl,
                 Button = btn,
-                Label = lbl,
-                IsSingleLevel = isSingleLevel,
-                Category = category,
-                LevelKey = levelKey
+                ButtonLabel = btnLbl
+            };
+            btn.onClick.AddListener(() =>
+            {
+                if (view.BoundIndex >= 0)
+                    OnSidebarClicked(view.BoundIndex);
             });
+
+            return new VirtualRowSlot
+            {
+                Root = slotGo,
+                SlotRt = slotRt,
+                VisualRt = null,
+                VisualCg = null,
+                View = view
+            };
+        }
+
+        private void BindSidebarRow(VirtualRowSlot slot, int index)
+        {
+            if (slot == null || index < 0 || index >= _sidebarEntries.Count)
+                return;
+            var view = slot.View as SidebarRowView;
+            if (view == null)
+                return;
+
+            view.BoundIndex = index;
+            SidebarEntry entry = _sidebarEntries[index];
+            bool isTextOnly = entry.Kind == SidebarEntryKind.Header || entry.Kind == SidebarEntryKind.EmptyNotice;
+
+            if (isTextOnly)
+            {
+                view.Button.gameObject.SetActive(false);
+                view.HeaderLabel.gameObject.SetActive(true);
+                if (entry.Kind == SidebarEntryKind.Header)
+                {
+                    view.HeaderLabel.fontStyle = FontStyles.Bold;
+                    view.HeaderLabel.color = new Color(1f, 1f, 1f, 0.86f);
+                }
+                else
+                {
+                    view.HeaderLabel.fontStyle = FontStyles.Normal;
+                    view.HeaderLabel.color = new Color(1f, 1f, 1f, 0.65f);
+                }
+                view.HeaderLabel.text = entry.Label ?? "";
+                UiUtil.EnsureFontForText(view.HeaderLabel);
+            }
+            else
+            {
+                view.HeaderLabel.gameObject.SetActive(false);
+                view.Button.gameObject.SetActive(true);
+                view.ButtonLabel.text = entry.Label ?? "";
+                UiUtil.EnsureFontForText(view.ButtonLabel);
+                UiUtil.ApplyNativeButtonState(view.Button, view.ButtonLabel, IsSidebarEntryActive(entry), true);
+            }
+        }
+
+        private bool IsSidebarEntryActive(SidebarEntry entry)
+        {
+            if (entry.Kind == SidebarEntryKind.MultiCategory)
+                return !_viewingSingleLevel && _activeCategory == entry.Category;
+            if (entry.Kind == SidebarEntryKind.SingleLevel)
+                return _viewingSingleLevel &&
+                       string.Equals(_activeLevelKey, entry.LevelKey, StringComparison.OrdinalIgnoreCase);
+            return false;
+        }
+
+        private void OnSidebarClicked(int index)
+        {
+            if (index < 0 || index >= _sidebarEntries.Count)
+                return;
+            SidebarEntry entry = _sidebarEntries[index];
+            if (entry.Kind == SidebarEntryKind.MultiCategory)
+            {
+                _viewingSingleLevel = false;
+                _activeCategory = entry.Category;
+            }
+            else if (entry.Kind == SidebarEntryKind.SingleLevel)
+            {
+                _viewingSingleLevel = true;
+                _activeLevelKey = entry.LevelKey;
+            }
+            else
+            {
+                return;
+            }
+
+            _confirmDeleteOpen = false;
+            _selectedIndex = -1;
+            UpdateSidebarHighlights();
+            RebuildReplayList(0f, true);
+            UpdateActionBar();
         }
 
         private void UpdateSidebarHighlights()
         {
-            for (int i = 0; i < _sidebarButtons.Count; i++)
+            if (_sidebarView == null)
+                return;
+            _sidebarView.ForEachActiveSlot((slot, idx) =>
             {
-                SidebarButtonVisual sb = _sidebarButtons[i];
-                bool active = sb.IsSingleLevel
-                    ? (_viewingSingleLevel && string.Equals(_activeLevelKey, sb.LevelKey, StringComparison.OrdinalIgnoreCase))
-                    : (!_viewingSingleLevel && _activeCategory == sb.Category);
-                UiUtil.ApplyNativeButtonState(sb.Button, sb.Label, active, false);
-            }
+                if (idx < 0 || idx >= _sidebarEntries.Count)
+                    return;
+                SidebarEntry entry = _sidebarEntries[idx];
+                if (entry.Kind != SidebarEntryKind.MultiCategory && entry.Kind != SidebarEntryKind.SingleLevel)
+                    return;
+                var view = slot.View as SidebarRowView;
+                if (view == null || view.Button == null)
+                    return;
+                UiUtil.ApplyNativeButtonState(view.Button, view.ButtonLabel, IsSidebarEntryActive(entry), false);
+            });
         }
 
         private void RebuildReplayList(float initialRevealDelay = 0f, bool resetScroll = false)
         {
             if (_listReveal != null)
                 _listReveal.Clear();
-
-            for (int i = _listContent.childCount - 1; i >= 0; i--)
-            {
-                Transform child = _listContent.GetChild(i);
-                if (child != null && child.gameObject != _emptyListText.gameObject)
-                {
-                    child.gameObject.SetActive(false);
-                    Destroy(child.gameObject);
-                }
-            }
-            _rows.Clear();
 
             ReplayLibrary lib = ReplayLibrary.Instance;
             string effectiveTagFilter = ReplayBrowseFilter.ResolveEffectiveTagFilter();
@@ -560,92 +700,49 @@ namespace TwilightReplay
                 ? lib.GetSingleLevelItems(_activeLevelKey, effectiveTagFilter, ReplayBrowseFilter.SortMode)
                 : lib.GetCategoryItems(_activeCategory, effectiveTagFilter, ReplayBrowseFilter.SortMode);
 
-            if (resetScroll && _listScroll != null)
-            {
-                _listScroll.StopMovement();
-                Vector2 topPos = _listContent.anchoredPosition;
-                topPos.y = 0f;
-                _listContent.anchoredPosition = topPos;
-            }
+            int count = _currentItems.Count;
+            if (_currentRanks.Length < count)
+                _currentRanks = new int[count];
+            int validRank = 0;
+            for (int i = 0; i < count; i++)
+                _currentRanks[i] = _currentItems[i].IsValid ? ++validRank : 0;
 
-            if (_currentItems.Count == 0)
+            if (count == 0)
             {
                 _selectedIndex = -1;
+                if (_listView != null)
+                    _listView.SetItemCount(0, resetScroll);
                 _emptyListText.gameObject.SetActive(true);
                 SetText(_emptyListText, "No replays found in this category.");
                 return;
             }
 
             _emptyListText.gameObject.SetActive(false);
-            if (_selectedIndex < 0 || _selectedIndex >= _currentItems.Count)
+            if (_selectedIndex < 0 || _selectedIndex >= count)
                 _selectedIndex = 0;
 
-            int firstVisibleIndex = ComputeFirstVisibleRowIndex(_currentItems.Count);
-            if (_listReveal != null)
+            if (_listView != null)
             {
-                _listReveal.Begin(
+                _listView.SetItemCount(count, resetScroll, true);
+                _listView.PlayReveal(
+                    _listReveal,
                     RevealSlideOffsetX,
                     RevealItemDuration,
                     RevealStaggerDelay,
                     RevealMaxStaggerSteps,
-                    initialRevealDelay,
-                    firstVisibleIndex);
-            }
-
-            int validRank = 0;
-            for (int i = 0; i < _currentItems.Count; i++)
-            {
-                ReplayProjectedItem item = _currentItems[i];
-                bool selected = (i == _selectedIndex);
-                int rank = item.IsValid ? ++validRank : 0;
-                _rows.Add(CreateReplayRow(item, i, rank, selected));
+                    initialRevealDelay);
             }
         }
 
-        private int ComputeFirstVisibleRowIndex(int itemCount)
+        private VirtualRowSlot CreateReplayRowSlot(Transform parent, int poolIdx)
         {
-            if (_listContent == null || itemCount <= 0)
-                return 0;
+            GameObject slotGo = UiUtil.NewUiObject("RowSlot_" + poolIdx, parent);
+            RectTransform slotRt = slotGo.GetComponent<RectTransform>();
 
-            float rowStride = RowHeight + RowSpacing;
-            float estimatedHeight = ListVerticalPadding * 2f
-                + itemCount * RowHeight
-                + Mathf.Max(0, itemCount - 1) * RowSpacing;
-            float viewportHeight = (_listScroll != null && _listScroll.viewport != null)
-                ? _listScroll.viewport.rect.height
-                : 0f;
-            float maxScrollY = Mathf.Max(0f, estimatedHeight - viewportHeight);
-
-            float scrollY = _listContent.anchoredPosition.y;
-            if (scrollY > maxScrollY)
-            {
-                scrollY = maxScrollY;
-                Vector2 pos = _listContent.anchoredPosition;
-                pos.y = scrollY;
-                _listContent.anchoredPosition = pos;
-            }
-
-            return Mathf.Max(0, Mathf.FloorToInt(scrollY / rowStride));
-        }
-
-        private RowVisual CreateReplayRow(ReplayProjectedItem item, int index, int rank, bool selected)
-        {
-            GameObject slot = UiUtil.NewUiObject("RowSlot_" + index, _listContent);
-            var le = slot.AddComponent<LayoutElement>();
-            le.minHeight = RowHeight;
-            le.preferredHeight = RowHeight;
-            le.flexibleHeight = 0f;
-
-            Color bg = GetRowColor(item, selected);
-            TextMeshProUGUI dummy;
-            Button btn = UiUtil.CreateStyledButton("Row_" + index, slot.transform, "", 15f, bg, Color.white, out dummy);
-            dummy.gameObject.SetActive(false);
-
-            var cg = btn.gameObject.AddComponent<CanvasGroup>();
-            if (_listReveal != null)
-                _listReveal.AddItem(btn.GetComponent<RectTransform>(), cg, index);
-            else
-                UiUtil.Stretch(btn.GetComponent<RectTransform>());
+            Button btn = UiUtil.CreateStyledRowButton("Row_" + poolIdx, slotGo.transform, Color.white);
+            RectTransform btnRt = btn.GetComponent<RectTransform>();
+            UiUtil.Stretch(btnRt);
+            CanvasGroup cg = btn.gameObject.AddComponent<CanvasGroup>();
 
             var hlg = btn.gameObject.AddComponent<HorizontalLayoutGroup>();
             hlg.padding = new RectOffset(10, 10, 2, 2);
@@ -654,32 +751,27 @@ namespace TwilightReplay
             hlg.childForceExpandWidth = false;
             hlg.childForceExpandHeight = true;
 
-            string rankStr = rank > 0 ? "#" + rank : "";
-            TextMeshProUGUI rankLbl = UiUtil.CreateLabel("Rank", btn.transform, rankStr, 16f,
+            TextMeshProUGUI rankLbl = UiUtil.CreateLabel("Rank", btn.transform, "", 16f,
                 Color.white, TextAlignmentOptions.Left, true);
             rankLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 48f;
 
-            string runner = !string.IsNullOrEmpty(item.PlayerName) ? item.PlayerName : "Player";
-            TextMeshProUGUI runnerLbl = UiUtil.CreateLabel("Runner", btn.transform, runner, 18f,
+            TextMeshProUGUI runnerLbl = UiUtil.CreateLabel("Runner", btn.transform, "", 18f,
                 Color.white, TextAlignmentOptions.Left, true);
             runnerLbl.gameObject.AddComponent<LayoutElement>().flexibleWidth = 1f;
 
-            string timeStr = TwrFormat.FormatDurationMs(item.DisplayDurationMs);
-            TextMeshProUGUI timeLbl = UiUtil.CreateLabel("Time", btn.transform, timeStr, 18f,
+            TextMeshProUGUI timeLbl = UiUtil.CreateLabel("Time", btn.transform, "", 18f,
                 Color.white, TextAlignmentOptions.Right, true);
             timeLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 115f;
 
-            string tagStr = !string.IsNullOrEmpty(item.CategoryKey) ? item.CategoryKey : "Any";
-            TextMeshProUGUI tagLbl = UiUtil.CreateLabel("Tag", btn.transform, tagStr, 16f,
+            TextMeshProUGUI tagLbl = UiUtil.CreateLabel("Tag", btn.transform, "", 16f,
                 Color.white, TextAlignmentOptions.Right, true);
             tagLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 120f;
 
-            string dateStr = UiUtil.FormatDateShort(item.CreatedUtc);
-            TextMeshProUGUI dateLbl = UiUtil.CreateLabel("Date", btn.transform, dateStr, 15f,
+            TextMeshProUGUI dateLbl = UiUtil.CreateLabel("Date", btn.transform, "", 15f,
                 Color.white, TextAlignmentOptions.Right, true);
             dateLbl.gameObject.AddComponent<LayoutElement>().preferredWidth = 155f;
 
-            var visual = new RowVisual
+            var view = new ReplayRowView
             {
                 Button = btn,
                 Rank = rankLbl,
@@ -688,11 +780,43 @@ namespace TwilightReplay
                 Tag = tagLbl,
                 Date = dateLbl
             };
-            ApplyRowColors(visual, item, selected, true);
+            btn.onClick.AddListener(() =>
+            {
+                if (view.BoundIndex >= 0)
+                    OnRowClicked(view.BoundIndex);
+            });
 
-            int capturedIdx = index;
-            btn.onClick.AddListener(() => OnRowClicked(capturedIdx));
-            return visual;
+            return new VirtualRowSlot
+            {
+                Root = slotGo,
+                SlotRt = slotRt,
+                VisualRt = btnRt,
+                VisualCg = cg,
+                View = view
+            };
+        }
+
+        private void BindReplayRow(VirtualRowSlot slot, int index)
+        {
+            if (slot == null || index < 0 || index >= _currentItems.Count)
+                return;
+            var view = slot.View as ReplayRowView;
+            if (view == null)
+                return;
+
+            view.BoundIndex = index;
+            ReplayProjectedItem item = _currentItems[index];
+            int rank = index < _currentRanks.Length ? _currentRanks[index] : 0;
+
+            view.Rank.text = rank > 0 ? "#" + rank : "";
+            view.Runner.text = !string.IsNullOrEmpty(item.PlayerName) ? item.PlayerName : "Player";
+            UiUtil.EnsureFontForText(view.Runner);
+            view.Time.text = TwrFormat.FormatDurationMs(item.DisplayDurationMs);
+            view.Tag.text = !string.IsNullOrEmpty(item.CategoryKey) ? item.CategoryKey : "Any";
+            UiUtil.EnsureFontForText(view.Tag);
+            view.Date.text = !string.IsNullOrEmpty(item.FormattedDate) ? item.FormattedDate : UiUtil.FormatDateShort(item.CreatedUtc);
+
+            ApplyRowColors(view, item, index == _selectedIndex, true);
         }
 
         private void OnRowClicked(int index)
@@ -702,27 +826,36 @@ namespace TwilightReplay
             _lastClickTime = now;
             _lastClickedIndex = index;
 
+            int prevSelected = _selectedIndex;
             _selectedIndex = index;
             _confirmDeleteOpen = false;
-            UpdateRowHighlights();
+            if (prevSelected != _selectedIndex)
+            {
+                UpdateSingleRowHighlight(prevSelected, false);
+                UpdateSingleRowHighlight(_selectedIndex, false);
+            }
             UpdateActionBar();
 
             if (doubleClick)
                 OnPlayClicked();
         }
 
-        private void UpdateRowHighlights()
+        private void UpdateSingleRowHighlight(int index, bool instant)
         {
-            for (int i = 0; i < _rows.Count && i < _currentItems.Count; i++)
-            {
-                ApplyRowColors(_rows[i], _currentItems[i], i == _selectedIndex, false);
-            }
+            if (_listView == null || index < 0 || index >= _currentItems.Count)
+                return;
+            VirtualRowSlot slot = _listView.FindSlotForIndex(index);
+            if (slot == null)
+                return;
+            var view = slot.View as ReplayRowView;
+            if (view == null)
+                return;
+            ApplyRowColors(view, _currentItems[index], index == _selectedIndex, instant);
         }
 
-        private static void ApplyRowColors(RowVisual row, ReplayProjectedItem item, bool selected, bool instant)
+        private static void ApplyRowColors(ReplayRowView row, ReplayProjectedItem item, bool selected, bool instant)
         {
             const float fadeDuration = 0.14f;
-            float dur = instant ? 0f : fadeDuration;
 
             Color bg = GetRowColor(item, selected);
             if (row.Button != null)
@@ -739,18 +872,44 @@ namespace TwilightReplay
                     colors.highlightedColor = new Color(bg.r, bg.g, bg.b, 1f);
                     colors.pressedColor = new Color(bg.r, bg.g, bg.b, 1f);
                 }
+                colors.disabledColor = new Color(bg.r, bg.g, bg.b, bg.a * 0.45f);
                 colors.fadeDuration = fadeDuration;
                 row.Button.colors = colors;
-                if (instant && row.Button.targetGraphic != null)
+                if (instant && row.Button.targetGraphic != null && row.Button.targetGraphic.isActiveAndEnabled)
                     row.Button.targetGraphic.CrossFadeColor(bg, 0f, true, true);
             }
 
             Color textColor = selected ? Color.white : Color.black;
-            row.Rank.CrossFadeColor(textColor, dur, true, true);
-            row.Runner.CrossFadeColor(textColor, dur, true, true);
-            row.Time.CrossFadeColor(textColor, dur, true, true);
-            row.Tag.CrossFadeColor(textColor, dur, true, true);
-            row.Date.CrossFadeColor(textColor, dur, true, true);
+            ApplyLabelColor(row.Rank, textColor, fadeDuration, instant);
+            ApplyLabelColor(row.Runner, textColor, fadeDuration, instant);
+            ApplyLabelColor(row.Time, textColor, fadeDuration, instant);
+            ApplyLabelColor(row.Tag, textColor, fadeDuration, instant);
+            ApplyLabelColor(row.Date, textColor, fadeDuration, instant);
+        }
+
+        private static void ApplyLabelColor(TextMeshProUGUI label, Color targetFg, float fadeDuration, bool instant)
+        {
+            if (label == null)
+                return;
+
+            if (instant || !label.isActiveAndEnabled)
+            {
+                // Set vertex color directly so SetActive(false/true) never resets text to white,
+                // and avoid TMP CrossFadeColor on inactive/unawakened labels (NRE in Unity 2017 TMP).
+                label.color = targetFg;
+                if (label.isActiveAndEnabled)
+                    label.CrossFadeColor(Color.white, 0f, true, true);
+            }
+            else
+            {
+                if (label.color != Color.white)
+                {
+                    Color prev = label.color;
+                    label.color = Color.white;
+                    label.CrossFadeColor(prev, 0f, true, true);
+                }
+                label.CrossFadeColor(targetFg, fadeDuration, true, true);
+            }
         }
 
         private void UpdateActionBar()
@@ -782,7 +941,8 @@ namespace TwilightReplay
             parts.Add("Segments: " + segCount);
 
             string line1 = string.Join("   |   ", parts.ToArray());
-            string line2 = "Date: " + UiUtil.FormatDateShort(sel.CreatedUtc);
+            string dateStr = !string.IsNullOrEmpty(sel.FormattedDate) ? sel.FormattedDate : UiUtil.FormatDateShort(sel.CreatedUtc);
+            string line2 = "Date: " + dateStr;
             if (sel.Source != null && !string.IsNullOrEmpty(sel.Source.FilePath))
                 line2 += "   |   " + Path.GetFileName(sel.Source.FilePath);
             if (sel.CanExportSingleLevel)
