@@ -7,6 +7,7 @@ using HSRTimer;
 using HumanAPI;
 using I2.Loc;
 using Multiplayer;
+using Steamworks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -81,6 +82,20 @@ namespace TwilightReplay
             public double ReadMs;
         }
 
+        private sealed class PlaybackReturnContext
+        {
+            public MenuTransition TargetMenu;
+            public ReplaysMenu.PlaybackReturnState ReplaysMenuState;
+            public bool HasLevelSelectState;
+            public LevelSelectMenuMode LevelSelectDisplayMode;
+            public bool LevelSelectHasBoundLevel;
+            public string LevelSelectFolder;
+            public string LevelSelectLevelKey;
+            public ulong LevelSelectWorkshopId;
+            public WorkshopItemSource LevelSelectLevelType;
+            public float LevelSelectOverlayScrollY;
+        }
+
         private static readonly string[] EmptyStrings = new string[0];
 
         private readonly List<PlaybackSegmentSlot> _playbackSegments = new List<PlaybackSegmentSlot>();
@@ -131,6 +146,12 @@ namespace TwilightReplay
         private bool _drainingPreloadForExit;
         private bool _preloadWorkshopFallback;
         private bool _showedSubtitleLoading;
+
+        // Captured origin UI screen to restore when exiting playback (R6.6).
+        private PlaybackReturnContext _returnContext;
+        private bool _customPauseLeaveActive;
+        private bool _customPauseLeaveHandled;
+        private PlaybackReturnContext _pendingCustomExitReturn;
 
         // Playback performance diagnostics (only populated when ReplayLog.IsDebugEnabled).
         private long _perfSceneLoadStartTs;
@@ -414,8 +435,11 @@ namespace TwilightReplay
                 return false;
             }
 
-            if (IsPlaying)
+            bool wasPlaying = IsPlaying;
+            PlaybackReturnContext preservedReturn = wasPlaying ? _returnContext : null;
+            if (wasPlaying)
                 Stop(false);
+            _returnContext = wasPlaying ? preservedReturn : CaptureReturnContext();
 
             _playbackSegments.Clear();
             _levelMarkers.Clear();
@@ -590,8 +614,11 @@ namespace TwilightReplay
                 return false;
             }
 
-            if (IsPlaying)
+            bool wasPlaying = IsPlaying;
+            PlaybackReturnContext preservedReturn = wasPlaying ? _returnContext : null;
+            if (wasPlaying)
                 Stop(false);
+            _returnContext = wasPlaying ? preservedReturn : CaptureReturnContext();
 
             _playbackSegments.Clear();
             _levelMarkers.Clear();
@@ -670,7 +697,8 @@ namespace TwilightReplay
 
         /// <summary>
         /// Cleanly stops playback, restores all mutated engine state, and optionally
-        /// returns to the main menu while resetting the local player character state.
+        /// returns to the menu screen from which playback was entered (falling back to
+        /// <see cref="MainMenu"/>) while resetting the local player character state.
         /// </summary>
         public void Stop(bool returnToMenu = true)
         {
@@ -718,6 +746,7 @@ namespace TwilightReplay
             // Unity 2017 cannot cancel an in-flight LoadSceneAsync with allowSceneActivation=false:
             // calling LoadScene("Empty") inside PauseLeave before releasing it would deadlock the
             // scene load queue. Drain the pending activation cleanly and complete menu exit once done.
+            // Keep _returnContext intact until CompletePreloadAbortDrain() consumes it.
             if (hadInFlightPreload && returnToMenu && gameObject.activeInHierarchy && _preloadCoroutine != null)
             {
                 _cameraController.Detach();
@@ -734,6 +763,9 @@ namespace TwilightReplay
                     _activePreloadOp.allowSceneActivation = true;
                 return;
             }
+
+            PlaybackReturnContext returnContext = _returnContext;
+            _returnContext = null;
 
             if (hadInFlightPreload)
             {
@@ -768,39 +800,332 @@ namespace TwilightReplay
                 MenuSystem.keyboardState = KeyboardState.None;
                 Time.timeScale = 1f;
 
-                bool playerReset = false;
                 if (wasPlaying && returnToMenu)
                 {
-                    if (App.instance != null && App.state != AppSate.Menu)
-                    {
-                        if (App.state == AppSate.LoadLevel)
-                            App.state = AppSate.PlayLevel;
-                        App.instance.PauseLeave(false);
-                    }
-
-                    // Recreate the persistent local player (matching vanilla CustomizationController
-                    // StopLocalGame/StartLocalGame teardown) before re-enabling physics so the
-                    // ragdoll never receives a snap impulse or keeps abnormal posture from playback.
-                    playerReset = ResetLocalPlayerState();
+                    ExitToReturnMenu(returnContext);
                 }
-
-                if (!playerReset)
+                else
                 {
-                    Human human = Human.Localplayer;
-                    if (human != null)
-                    {
-                        human.disableInput = false;
-                        RagdollPoseUtil.ApplyUnderwaterState(human, 0);
-                    }
-
-                    // Immediately restore isMaster=true on persistent NetPlayer scopes.
-                    SyncScopeMasterStates();
+                    RestoreLiveLocalPlayerWithoutReset();
                 }
             }
             finally
             {
                 Physics.autoSimulation = true;
             }
+        }
+
+        private static void RestoreLiveLocalPlayerWithoutReset()
+        {
+            Human human = Human.Localplayer;
+            if (human != null)
+            {
+                human.disableInput = false;
+                RagdollPoseUtil.ApplyUnderwaterState(human, 0);
+            }
+
+            // Immediately restore isMaster=true on persistent NetPlayer scopes.
+            SyncScopeMasterStates();
+        }
+
+        /// <summary>
+        /// Invoked by our <c>App.PauseLeave</c> prefix (at <c>Priority.Last</c>) during
+        /// replay exit so other mods' <c>PauseLeave</c> hooks still run while vanilla's
+        /// hardcoded <c>MainMenu</c> / <c>ShowSubscribed</c> / <c>RatingMenu</c> redirects
+        /// are replaced with returning to the screen that launched playback.
+        /// </summary>
+        internal bool TryHandleCustomPauseLeave()
+        {
+            if (!_customPauseLeaveActive)
+                return false;
+
+            _customPauseLeaveHandled = true;
+            PlaybackReturnContext ctx = _pendingCustomExitReturn;
+            _pendingCustomExitReturn = null;
+            CompleteReplayExitToMenu(ctx, true);
+            return true;
+        }
+
+        private void ExitToReturnMenu(PlaybackReturnContext returnContext)
+        {
+            bool handled = false;
+            if (App.instance != null && App.state != AppSate.Menu)
+            {
+                if (App.state == AppSate.LoadLevel)
+                    App.state = AppSate.PlayLevel;
+
+                _pendingCustomExitReturn = returnContext;
+                _customPauseLeaveActive = true;
+                _customPauseLeaveHandled = false;
+                try
+                {
+                    App.instance.PauseLeave(false);
+                    handled = _customPauseLeaveHandled;
+                }
+                finally
+                {
+                    _customPauseLeaveActive = false;
+                    _pendingCustomExitReturn = null;
+                    _customPauseLeaveHandled = false;
+                }
+            }
+
+            if (!handled)
+            {
+                CompleteReplayExitToMenu(returnContext, App.state != AppSate.Menu);
+            }
+        }
+
+        private static void CompleteReplayExitToMenu(PlaybackReturnContext returnContext, bool unloadAndEnterMenu)
+        {
+            bool hadWorkshopLevel = Game.instance != null && Game.instance.workshopLevel != null;
+
+            if (unloadAndEnterMenu)
+            {
+                object stateLock = App.stateLock;
+                lock (stateLock)
+                {
+                    if (Game.instance != null)
+                    {
+                        Game.instance.singleRun = false;
+                        try
+                        {
+                            if (SteamManager.Initialized)
+                                SteamUGC.StopPlaytimeTrackingForAllItems();
+                        }
+                        catch (Exception) { }
+                        Game.instance.UnloadLevel();
+                    }
+
+                    if (App.state != AppSate.Menu)
+                    {
+                        bool asyncEmpty = App.state == AppSate.Customize ||
+                                          App.state == AppSate.PlayLevel ||
+                                          App.state == AppSate.ClientLobby ||
+                                          App.state == AppSate.ServerLobby;
+                        if (Game.instance != null)
+                            Game.instance.HasSceneLoaded = false;
+                        if (asyncEmpty)
+                            SceneManager.LoadSceneAsync("Empty");
+                        else if (App.state != AppSate.Startup)
+                            SceneManager.LoadScene("Empty");
+
+                        if (Game.instance != null)
+                            Game.instance.state = GameState.Inactive;
+                        App.state = AppSate.Menu;
+                    }
+
+                    PlayerManager.SetSingle();
+                    if (hadWorkshopLevel && MenuCameraEffects.instance != null)
+                        MenuCameraEffects.instance.RemoveOverride();
+                }
+            }
+
+            // Recreate the persistent local player (matching vanilla CustomizationController
+            // StopLocalGame/StartLocalGame teardown) BEFORE showing the return menu and BEFORE
+            // re-enabling physics so the ragdoll never receives a snap impulse or keeps abnormal
+            // posture (and MainMenu.OnGotFocus cannot flip Physics.autoSimulation early).
+            if (!ResetLocalPlayerState())
+            {
+                RestoreLiveLocalPlayerWithoutReset();
+            }
+
+            ShowReturnMenu(returnContext);
+        }
+
+        private static PlaybackReturnContext CaptureReturnContext()
+        {
+            if (App.state != AppSate.Menu)
+                return null;
+
+            MenuSystem ms = MenuSystem.instance;
+            if (ms == null || ms.state != MenuSystemState.MainMenu)
+                return null;
+
+            MenuTransition active = ms.activeMenu;
+            if (!IsRestorableMenu(active))
+                return null;
+
+            var ctx = new PlaybackReturnContext { TargetMenu = active };
+
+            ReplaysMenu replaysMenu = active as ReplaysMenu;
+            if (replaysMenu != null)
+            {
+                ctx.ReplaysMenuState = replaysMenu.CapturePlaybackReturnState();
+            }
+
+            LevelSelectMenu2 lsm2 = active as LevelSelectMenu2;
+            if (lsm2 != null)
+            {
+                LevelSelectMenuMode mode;
+                bool hasBound;
+                string folder;
+                string levelKey;
+                ulong workshopId;
+                WorkshopItemSource levelType;
+                float scrollY;
+                if (LevelSelectMenuHook.TryCaptureLevelSelectState(
+                    lsm2, out mode, out hasBound, out folder, out levelKey, out workshopId, out levelType, out scrollY))
+                {
+                    ctx.HasLevelSelectState = true;
+                    ctx.LevelSelectDisplayMode = mode;
+                    ctx.LevelSelectHasBoundLevel = hasBound;
+                    ctx.LevelSelectFolder = folder;
+                    ctx.LevelSelectLevelKey = levelKey;
+                    ctx.LevelSelectWorkshopId = workshopId;
+                    ctx.LevelSelectLevelType = levelType;
+                    ctx.LevelSelectOverlayScrollY = scrollY;
+                }
+            }
+
+            if (ReplayLog.IsDebugEnabled)
+            {
+                ReplayLog.Debug("Play[CaptureOrigin] menu=" + active.GetType().Name +
+                                (ctx.HasLevelSelectState
+                                    ? " lsmMode=" + ctx.LevelSelectDisplayMode + " level=" + (ctx.LevelSelectLevelKey ?? ctx.LevelSelectFolder ?? "<none>")
+                                    : ""));
+            }
+
+            return ctx;
+        }
+
+        private static bool IsRestorableMenu(MenuTransition menu)
+        {
+            if (menu == null || !menu)
+                return false;
+
+            if (menu is ReplaysMenu || menu is MainMenu || menu is PlayMenu ||
+                menu is SelectPlayersMenu || menu is SelectPlayersCoopMenu ||
+                menu is ExtrasMenu || menu is TutorialLogMenu || menu is VideoLogMenu ||
+                menu is DLCMenu || menu is MultiplayerMenu || menu is MultiplayerSelectLobbyMenu)
+                return true;
+
+            LevelSelectMenu2 lsm2 = menu as LevelSelectMenu2;
+            if (lsm2 != null)
+                return !LevelSelectMenuHook.IsMenuMultiplayer(lsm2);
+
+            if (menu is OptionsMenu || menu is AudioMenu || menu is VideoMenu ||
+                menu is AdvancedVideoMenu || menu is ControlsMenu || menu is KeyboardMouseMenu ||
+                menu is ConfigureKeysMenu || menu is ControllerMenu || menu is LanguageMenu ||
+                menu is ParentalMenu)
+                return !OptionsMenu.returnToPause;
+
+            if (menu is PauseMenu || menu is CreditsMenu || menu is ConfirmExitMenu ||
+                menu is MultiplayerPauseMenu || menu is MultiplayerLobbyMenu ||
+                menu is MultiplayerLobbySettingsMenu || menu is MultiplayerLobbySwitchLobbyTypeMenu ||
+                menu is MultiplayerWaitConnectMenu || menu is MultiplayerErrorMenu ||
+                menu is RatingMenu || menu is ConfirmMenu || menu is ConfirmQuitMenu ||
+                menu is ConfirmResetMenu || menu is ConfirmDiscardVideoMenu ||
+                menu is CustomizeNoDeviceMenu)
+                return false;
+
+            string typeName = menu.GetType().Name;
+            if (typeName.StartsWith("Customization", StringComparison.Ordinal))
+                return false;
+
+            // Allow other main-menu custom pages (e.g. TwilightCore's CollectionsMenu).
+            return true;
+        }
+
+        private static MenuTransition ResolveReturnMenu(MenuSystem ms, PlaybackReturnContext ctx)
+        {
+            if (ms == null || ctx == null || ctx.TargetMenu == null || !ctx.TargetMenu)
+                return null;
+
+            if (!ctx.TargetMenu.transform.IsChildOf(ms.transform))
+                return null;
+
+            LevelSelectMenu2 lsm2 = ctx.TargetMenu as LevelSelectMenu2;
+            if (lsm2 != null)
+            {
+                if (NetGame.isNetStarted)
+                    return null;
+                if (ctx.HasLevelSelectState &&
+                    (ctx.LevelSelectDisplayMode == LevelSelectMenuMode.BuiltInLobbies ||
+                     ctx.LevelSelectDisplayMode == LevelSelectMenuMode.WorkshopLobbies))
+                    return null;
+                return lsm2;
+            }
+
+            if (!IsRestorableMenu(ctx.TargetMenu))
+                return null;
+
+            return ctx.TargetMenu;
+        }
+
+        private static void ShowReturnMenu(PlaybackReturnContext ctx)
+        {
+            MenuSystem ms = MenuSystem.instance;
+            if (ms == null)
+                return;
+
+            MenuTransition target = ResolveReturnMenu(ms, ctx);
+            if (target == null)
+            {
+                if (ReplayLog.IsDebugEnabled)
+                    ReplayLog.Debug("Play[ReturnMenu] target=MainMenu (fallback)");
+                ms.ShowMainMenu<MainMenu>(false);
+                return;
+            }
+
+            if (ReplayLog.IsDebugEnabled)
+            {
+                ReplayLog.Debug("Play[ReturnMenu] target=" + target.GetType().Name +
+                                (ctx != null && ctx.HasLevelSelectState
+                                    ? " lsmMode=" + ctx.LevelSelectDisplayMode + " level=" + (ctx.LevelSelectLevelKey ?? ctx.LevelSelectFolder ?? "<none>")
+                                    : ""));
+            }
+
+            ReplaysMenu replaysMenu = target as ReplaysMenu;
+            LevelSelectMenu2 levelSelectMenu = target as LevelSelectMenu2;
+
+            if (replaysMenu != null && ctx != null && ctx.ReplaysMenuState != null)
+            {
+                replaysMenu.ArmPlaybackReturnState(ctx.ReplaysMenuState);
+            }
+
+            if (levelSelectMenu != null && ctx != null && ctx.HasLevelSelectState)
+            {
+                levelSelectMenu.SetMultiplayerMode(false);
+                LevelSelectMenu2.displayMode = ctx.LevelSelectDisplayMode;
+
+                // Guard against stale NetGame.currentLevelType hijacking displayMode in LevelSelectMenu2.OnGotFocus().
+                if (NetGame.instance != null &&
+                    NetGame.isLocal &&
+                    !NetGame.isNetStarted &&
+                    ctx.LevelSelectDisplayMode != LevelSelectMenuMode.SubscribedWorkshop &&
+                    NetGame.instance.currentLevelType == WorkshopItemSource.Subscription)
+                {
+                    NetGame.instance.currentLevelType = WorkshopItemSource.BuiltIn;
+                }
+
+                if (ctx.LevelSelectHasBoundLevel && !string.IsNullOrEmpty(ctx.LevelSelectLevelKey))
+                {
+                    LevelSelectMenuHook.ArmOverlayReturnScroll(levelSelectMenu, ctx.LevelSelectLevelKey, ctx.LevelSelectOverlayScrollY);
+                }
+            }
+
+            if (ms.activeMenu != null && ms.activeMenu != target)
+            {
+                ms.FadeOutForward(ms.activeMenu, 0.3f);
+            }
+
+            ms.FadeInForward(target, 0.3f);
+
+            if (levelSelectMenu != null && ctx != null && ctx.HasLevelSelectState && ctx.LevelSelectHasBoundLevel)
+            {
+                LevelSelectMenuHook.RestoreLevelSelection(
+                    levelSelectMenu,
+                    ctx.LevelSelectFolder,
+                    ctx.LevelSelectLevelKey,
+                    ctx.LevelSelectWorkshopId,
+                    ctx.LevelSelectLevelType);
+            }
+
+            ms.EnterMenuInputMode();
+            if (SubtitleManager.instance != null)
+                SubtitleManager.instance.Hide();
+            ms.OnShowingMainMenu();
         }
 
         /// <summary>
@@ -2104,6 +2429,8 @@ namespace TwilightReplay
         private void CompletePreloadAbortDrain()
         {
             bool returnToMenu = _pendingAbortReturnToMenu;
+            PlaybackReturnContext returnContext = _returnContext;
+            _returnContext = null;
             _preloadAbortToExit = false;
             _pendingAbortReturnToMenu = false;
             _preloadState = TransitionPreloadState.None;
@@ -2117,33 +2444,11 @@ namespace TwilightReplay
             {
                 if (returnToMenu)
                 {
-                    if (App.instance != null && App.state != AppSate.Menu)
-                    {
-                        if (App.state == AppSate.LoadLevel)
-                            App.state = AppSate.PlayLevel;
-                        App.instance.PauseLeave(false);
-                    }
-
-                    if (!ResetLocalPlayerState())
-                    {
-                        Human human = Human.Localplayer;
-                        if (human != null)
-                        {
-                            human.disableInput = false;
-                            RagdollPoseUtil.ApplyUnderwaterState(human, 0);
-                        }
-                        SyncScopeMasterStates();
-                    }
+                    ExitToReturnMenu(returnContext);
                 }
                 else
                 {
-                    Human human = Human.Localplayer;
-                    if (human != null)
-                    {
-                        human.disableInput = false;
-                        RagdollPoseUtil.ApplyUnderwaterState(human, 0);
-                    }
-                    SyncScopeMasterStates();
+                    RestoreLiveLocalPlayerWithoutReset();
                 }
             }
             finally

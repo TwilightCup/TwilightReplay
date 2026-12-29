@@ -69,7 +69,7 @@ HUD_LOAD_ERROR:分段加载失败：{0}
 
 # ESC exit confirmation dialog
 EXIT_DIALOG_TITLE:退出回放？
-EXIT_DIALOG_BODY:是否停止回放并返回主菜单？
+EXIT_DIALOG_BODY:是否停止回放并返回之前的界面？
 EXIT_DIALOG_CONFIRM:退出回放
 EXIT_DIALOG_CANCEL:继续观看
 

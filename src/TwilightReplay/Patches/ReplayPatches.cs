@@ -98,6 +98,20 @@ namespace TwilightReplay
                 AccessTools.Method(typeof(MenuSystem), "BindCursor", new[] { typeof(bool) }),
                 typeof(ReplayPatches), nameof(MenuSystemBindCursorPrefix), "MenuSystem.BindCursor");
 
+            // Run after other mods' App.PauseLeave prefixes (e.g. TwilightCore preload cleanup)
+            // so replay exits can return to the originating screen instead of forcing MainMenu/SubscribedWorkshop.
+            MethodInfo appPauseLeave = AccessTools.Method(typeof(App), "PauseLeave", new[] { typeof(bool) });
+            if (appPauseLeave != null)
+            {
+                var prefix = new HarmonyMethod(typeof(ReplayPatches), nameof(AppPauseLeavePrefix));
+                prefix.priority = Priority.Last;
+                harmony.Patch(appPauseLeave, prefix: prefix);
+            }
+            else
+            {
+                ReplayLog.Warn("TwilightReplay: patch target not found: App.PauseLeave");
+            }
+
             PatchSkipDuringPlayback(harmony, AccessTools.Method(typeof(GameSave), "PassCheckpointCampaign", new[] { typeof(uint), typeof(int), typeof(int) }), "GameSave.PassCheckpointCampaign");
             PatchSkipDuringPlayback(harmony, AccessTools.Method(typeof(GameSave), "PassCheckpointEditorPick", new[] { typeof(uint), typeof(int), typeof(int) }), "GameSave.PassCheckpointEditorPick");
             PatchSkipDuringPlayback(harmony, AccessTools.Method(typeof(GameSave), "PassCheckpointWorkshop", new[] { typeof(ulong), typeof(int) }), "GameSave.PassCheckpointWorkshop");
@@ -279,6 +293,16 @@ namespace TwilightReplay
             }
 
             return false;
+        }
+
+        private static bool AppPauseLeavePrefix()
+        {
+            if (ReplayPlaybackManager.Instance != null &&
+                ReplayPlaybackManager.Instance.TryHandleCustomPauseLeave())
+            {
+                return false;
+            }
+            return true;
         }
 
         private static bool SkipDuringPlaybackPrefix()

@@ -44,8 +44,23 @@ namespace TwilightReplay
             ReplayList
         }
 
+        internal sealed class PlaybackReturnState
+        {
+            public bool ViewingSingleLevel;
+            public ReplayBrowseCategory ActiveCategory;
+            public string ActiveLevelKey;
+            public bool FocusReplayList;
+            public string SelectedFilePath;
+            public int SelectedSegmentIndex;
+            public int SelectedIndexFallback;
+            public int RememberedReplayIndex;
+            public float SidebarScrollY;
+            public float ListScrollY;
+        }
+
         private bool _built;
         private bool _subscribed;
+        private PlaybackReturnState _pendingReturnState;
 
         // Current view state
         private FocusPane _focusPane = FocusPane.Sidebar;
@@ -143,16 +158,74 @@ namespace TwilightReplay
             base.OnGotFocus();
             BuildOnce();
             CloseDeleteConfirmation();
-            _focusPane = FocusPane.Sidebar;
-            _selectedIndex = -1;
-            _rememberedReplayIndex = -1;
             _focusFrame = Time.frameCount;
             ResetVerticalRepeat();
             ClearEventSystemSelection();
+
+            PlaybackReturnState returnState = _pendingReturnState;
+            _pendingReturnState = null;
+
+            if (returnState != null)
+            {
+                _viewingSingleLevel = returnState.ViewingSingleLevel;
+                _activeCategory = returnState.ActiveCategory;
+                _activeLevelKey = returnState.ActiveLevelKey;
+                _focusPane = returnState.FocusReplayList ? FocusPane.ReplayList : FocusPane.Sidebar;
+                _selectedIndex = -1;
+                _rememberedReplayIndex = returnState.RememberedReplayIndex;
+
+                ReplayLibrary.Instance.Refresh();
+                Subscribe();
+                RefreshFilterButtons();
+
+                bool categoryReset = RebuildCategorySidebar(false);
+                if (categoryReset)
+                {
+                    RebuildReplayList(MenuOpenRevealDelay, true);
+                    EnsureActiveSidebarVisible(false);
+                }
+                else
+                {
+                    if (_sidebarView != null)
+                        _sidebarView.RestoreScrollY(returnState.SidebarScrollY);
+                    EnsureActiveSidebarVisible(false);
+                    RebuildReplayListForReturn(returnState, MenuOpenRevealDelay);
+                }
+
+                UpdateActionBar();
+                return;
+            }
+
+            _focusPane = FocusPane.Sidebar;
+            _selectedIndex = -1;
+            _rememberedReplayIndex = -1;
             ReplayLibrary.Instance.Refresh();
             Subscribe();
             RebuildAll(MenuOpenRevealDelay, true);
             EnsureActiveSidebarVisible(false);
+        }
+
+        internal PlaybackReturnState CapturePlaybackReturnState()
+        {
+            ReplayProjectedItem sel = GetSelectedItem();
+            return new PlaybackReturnState
+            {
+                ViewingSingleLevel = _viewingSingleLevel,
+                ActiveCategory = _activeCategory,
+                ActiveLevelKey = _activeLevelKey,
+                FocusReplayList = _focusPane == FocusPane.ReplayList,
+                SelectedFilePath = (sel != null && sel.Source != null) ? sel.Source.FilePath : null,
+                SelectedSegmentIndex = sel != null ? sel.SegmentIndex : -1,
+                SelectedIndexFallback = _selectedIndex,
+                RememberedReplayIndex = _rememberedReplayIndex,
+                SidebarScrollY = _sidebarView != null ? _sidebarView.CurrentScrollY : 0f,
+                ListScrollY = _listView != null ? _listView.CurrentScrollY : 0f
+            };
+        }
+
+        internal void ArmPlaybackReturnState(PlaybackReturnState state)
+        {
+            _pendingReturnState = state;
         }
 
         public override void OnLostFocus()
@@ -896,6 +969,92 @@ namespace TwilightReplay
                     RevealMaxStaggerSteps,
                     initialRevealDelay);
             }
+        }
+
+        private void RebuildReplayListForReturn(PlaybackReturnState state, float initialRevealDelay)
+        {
+            if (_listReveal != null)
+                _listReveal.Clear();
+
+            ReplayLibrary lib = ReplayLibrary.Instance;
+            string effectiveTagFilter = ReplayBrowseFilter.ResolveEffectiveTagFilter();
+
+            _currentItems = _viewingSingleLevel
+                ? lib.GetSingleLevelItems(_activeLevelKey, effectiveTagFilter, ReplayBrowseFilter.SortMode)
+                : lib.GetCategoryItems(_activeCategory, effectiveTagFilter, ReplayBrowseFilter.SortMode);
+
+            int count = _currentItems.Count;
+            if (_currentRanks.Length < count)
+                _currentRanks = new int[count];
+            int validRank = 0;
+            for (int i = 0; i < count; i++)
+                _currentRanks[i] = _currentItems[i].IsValid ? ++validRank : 0;
+
+            if (count == 0)
+            {
+                _selectedIndex = -1;
+                _rememberedReplayIndex = -1;
+                if (_focusPane == FocusPane.ReplayList)
+                {
+                    _focusPane = FocusPane.Sidebar;
+                    UpdateSidebarHighlights();
+                }
+                if (_listView != null)
+                    _listView.SetItemCount(0, true);
+                _emptyListText.gameObject.SetActive(true);
+                SetText(_emptyListText, "No replays found in this category.");
+                return;
+            }
+
+            _emptyListText.gameObject.SetActive(false);
+
+            if (_focusPane == FocusPane.ReplayList)
+            {
+                int matched = FindReplayItemIndex(state.SelectedFilePath, state.SelectedSegmentIndex);
+                if (matched >= 0)
+                    _selectedIndex = matched;
+                else if (state.SelectedIndexFallback >= 0)
+                    _selectedIndex = Mathf.Clamp(state.SelectedIndexFallback, 0, count - 1);
+                else
+                    _selectedIndex = 0;
+            }
+            else
+            {
+                _selectedIndex = -1;
+                if (_rememberedReplayIndex >= count)
+                    _rememberedReplayIndex = count - 1;
+            }
+
+            if (_listView != null)
+            {
+                _listView.SetItemCount(count, false, true);
+                _listView.RestoreScrollY(state.ListScrollY);
+                if (_focusPane == FocusPane.ReplayList && _selectedIndex >= 0)
+                    _listView.EnsureItemVisible(_selectedIndex, false);
+                _listView.PlayReveal(
+                    _listReveal,
+                    RevealSlideOffsetX,
+                    RevealItemDuration,
+                    RevealStaggerDelay,
+                    RevealMaxStaggerSteps,
+                    initialRevealDelay);
+            }
+        }
+
+        private int FindReplayItemIndex(string filePath, int segmentIndex)
+        {
+            if (string.IsNullOrEmpty(filePath))
+                return -1;
+            for (int i = 0; i < _currentItems.Count; i++)
+            {
+                ReplayProjectedItem item = _currentItems[i];
+                if (item == null || item.Source == null)
+                    continue;
+                if (item.SegmentIndex == segmentIndex &&
+                    string.Equals(item.Source.FilePath, filePath, StringComparison.OrdinalIgnoreCase))
+                    return i;
+            }
+            return -1;
         }
 
         private VirtualRowSlot CreateReplayRowSlot(Transform parent, int poolIdx)

@@ -19,7 +19,8 @@ Part of the [TwilightReplay Specification](README.md). Covers **R9**.
     falling back to raw ID), and validity.
   - `replay play <indexOrId> [segmentIndex]` — start multi-level or
     single-level playback.
-  - `replay stop` — cleanly stop playback and return to menu.
+  - `replay stop` — cleanly stop playback and return to the originating menu
+    screen (or `MainMenu` fallback).
   - `replay pause` — toggle playback pause.
   - `replay seek <frame|ms>` — seek to a global frame (`123`) or timestamp
     (`12.5s` / `12500ms`).

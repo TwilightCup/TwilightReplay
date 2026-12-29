@@ -26,7 +26,9 @@ Part of the [TwilightReplay Specification](README.md). Covers **R7**.
       `Any`; invalid runs highlighted); visible
       rows animate in sequentially from top to bottom with a fade and slight
       right-to-left slide on load (fade-only when a single item is shown), and
-      clicking an item launches single-level playback immediately.
+      clicking an item launches single-level playback immediately; exiting
+      playback returns directly to `LevelSelectMenu2` with the originating
+      `displayMode`, selected level card, and overlay scroll offset restored.
     - Places Tag filter and Sort mode buttons directly below the bottom-left
       edge of the preview area; their state stays synchronized with
       `ReplaysMenu` and filters/sorts the level-select replay list live.
@@ -85,8 +87,12 @@ Part of the [TwilightReplay Specification](README.md). Covers **R7**.
       `Down`/`S`/`J`, `Left`/`A`/`H`, `Right`/`D`/`L`) with hold-to-repeat on
       vertical movement and automatic smooth scroll-into-view for both
       virtualized lists.
-    - Entering `ReplaysMenu` focuses the left category sidebar by default with
-      no item selected in the replay list.
+    - Entering `ReplaysMenu` from `LevelSelectMenu2` focuses the left category
+      sidebar by default with no item selected in the replay list. Returning to
+      `ReplaysMenu` after exiting replay playback restores the active
+      category/level, focus pane, selected replay (matched by file path and
+      segment index with clamped fallback if deleted), and sidebar/list scroll
+      offsets.
     - Moving up/down in the left sidebar switches categories (skipping section
       headers and empty notices) without auto-selecting the first replay.
     - Pressing right moves focus into the active category's replay list and

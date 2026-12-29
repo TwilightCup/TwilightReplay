@@ -54,6 +54,6 @@ Part of the [TwilightReplay Specification](README.md). Covers **Appendix C**.
   deadlocks Unity's scene queue. On abort or exit during preload,
   `TwilightReplay` sets `allowSceneActivation = true`, keeps `HSRTimer`
   suppressed and `Physics.autoSimulation = false` until `isDone`, skips
-  `Game.AfterLoad`, ensures `App.state == AppSate.PlayLevel` (required by
-  `App.PauseLeave` to enter the main menu), and then completes menu teardown
-  and player reset cleanly.
+  `Game.AfterLoad`, ensures `App.state == AppSate.PlayLevel` before calling
+  `App.PauseLeave`, and then completes menu teardown, player reset, and
+  restoration of the originating menu screen cleanly.

@@ -53,8 +53,12 @@ namespace TwilightReplay
         private bool _initialized;
         private int _pendingEnsureIndex = -1;
         private bool _pendingEnsureSmooth;
+        private bool _hasPendingRestoreScrollY;
+        private float _pendingRestoreScrollY;
 
         public int ItemCount { get { return _itemCount; } }
+
+        public float CurrentScrollY { get { return GetEffectiveScrollY(); } }
 
         public int FirstVisibleIndex
         {
@@ -157,6 +161,7 @@ namespace TwilightReplay
 
             if (resetScroll)
             {
+                _hasPendingRestoreScrollY = false;
                 SmoothScrollRect smooth = _scrollRect as SmoothScrollRect;
                 if (smooth != null)
                     smooth.ResetToTop();
@@ -281,6 +286,30 @@ namespace TwilightReplay
         }
 
         /// <summary>
+        /// Restores the vertical scroll offset to <paramref name="y"/> (clamped to content bounds).
+        /// Defers until the first valid viewport layout pass if viewport height is not yet resolved.
+        /// </summary>
+        public void RestoreScrollY(float y)
+        {
+            if (!_initialized || _content == null)
+                return;
+
+            float clampedTarget = Mathf.Max(0f, y);
+            float vpHeight = GetViewportHeight();
+            if (vpHeight <= 1f)
+            {
+                _pendingRestoreScrollY = clampedTarget;
+                _hasPendingRestoreScrollY = true;
+                return;
+            }
+
+            _hasPendingRestoreScrollY = false;
+            float maxY = Mathf.Max(0f, ComputeContentHeight() - vpHeight);
+            SetScrollYImmediate(Mathf.Clamp(clampedTarget, 0f, maxY));
+            UpdateVisibleRows(false);
+        }
+
+        /// <summary>
         /// Runs a staggered reveal animation over the currently visible viewport range only.
         /// Buffer rows outside the visible range are snapped to rest immediately.
         /// </summary>
@@ -352,6 +381,13 @@ namespace TwilightReplay
                 ClampScrollY();
                 UpdateVisibleRows(false);
                 NotifyScrollbarLayoutIfChanged();
+            }
+
+            if (_hasPendingRestoreScrollY && vpHeight > 1f)
+            {
+                float restoreY = _pendingRestoreScrollY;
+                _hasPendingRestoreScrollY = false;
+                RestoreScrollY(restoreY);
             }
 
             if (_pendingEnsureIndex >= 0 && vpHeight > 1f)

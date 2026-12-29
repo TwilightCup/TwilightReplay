@@ -49,6 +49,8 @@ namespace TwilightReplay
             typeof(LevelSelectMenu2).GetField("boundLevel", BindingFlags.Instance | BindingFlags.NonPublic);
         private static readonly FieldInfo IsMultiplayerField =
             typeof(LevelSelectMenu2).GetField("isMultiplayer", BindingFlags.Instance | BindingFlags.NonPublic);
+        private static readonly FieldInfo ListViewButtonsField =
+            typeof(ListView).GetField("buttons", BindingFlags.Instance | BindingFlags.NonPublic);
 
         private sealed class OverlayRowView
         {
@@ -85,7 +87,12 @@ namespace TwilightReplay
             public string LastLevelKey;
             public float RowHeight = DefaultRowHeight;
             public bool Dirty = true;
+            public bool HasPendingReturnScroll;
+            public string PendingReturnScrollLevelKey;
+            public float PendingReturnScrollY;
         }
+
+        private static LevelSelectMenuHook _instance;
 
         private readonly Dictionary<int, HookState> _hooks = new Dictionary<int, HookState>();
         private readonly List<int> _staleIds = new List<int>();
@@ -99,6 +106,7 @@ namespace TwilightReplay
 
         private void OnEnable()
         {
+            _instance = this;
             Subscribe();
         }
 
@@ -110,6 +118,8 @@ namespace TwilightReplay
         private void OnDestroy()
         {
             Unsubscribe();
+            if (_instance == this)
+                _instance = null;
         }
 
         private void Subscribe()
@@ -852,6 +862,20 @@ namespace TwilightReplay
             for (int i = 0; i < items.Count; i++)
                 st.Ranks[i] = items[i].IsValid ? ++validRank : 0;
 
+            bool restoreScroll = false;
+            float restoreScrollY = 0f;
+            if (st.HasPendingReturnScroll)
+            {
+                if (string.Equals(st.PendingReturnScrollLevelKey, levelKey, StringComparison.OrdinalIgnoreCase))
+                {
+                    restoreScroll = true;
+                    restoreScrollY = st.PendingReturnScrollY;
+                }
+                st.HasPendingReturnScroll = false;
+                st.PendingReturnScrollLevelKey = null;
+                st.PendingReturnScrollY = 0f;
+            }
+
             if (items.Count == 0)
             {
                 if (st.VirtualList != null)
@@ -864,7 +888,17 @@ namespace TwilightReplay
 
             st.EmptyLabel.gameObject.SetActive(false);
             if (st.VirtualList != null)
-                st.VirtualList.SetItemCount(items.Count, true, true);
+            {
+                if (restoreScroll)
+                {
+                    st.VirtualList.SetItemCount(items.Count, false, true);
+                    st.VirtualList.RestoreScrollY(restoreScrollY);
+                }
+                else
+                {
+                    st.VirtualList.SetItemCount(items.Count, true, true);
+                }
+            }
 
             if (st.RevealAnimator != null && st.VirtualList != null)
             {
@@ -1029,6 +1063,211 @@ namespace TwilightReplay
             if (lsm2.levelImage != null && lsm2.levelImage.activeInHierarchy)
                 return lsm2.levelImage;
             return null;
+        }
+
+        internal static bool IsMenuMultiplayer(LevelSelectMenu2 lsm2)
+        {
+            return IsMultiplayerMode(lsm2);
+        }
+
+        internal static bool TryCaptureLevelSelectState(
+            LevelSelectMenu2 lsm2,
+            out LevelSelectMenuMode displayMode,
+            out bool hasBoundLevel,
+            out string folder,
+            out string levelKey,
+            out ulong workshopId,
+            out WorkshopItemSource levelType,
+            out float overlayScrollY)
+        {
+            displayMode = LevelSelectMenu2.displayMode;
+            hasBoundLevel = false;
+            folder = null;
+            levelKey = null;
+            workshopId = 0UL;
+            levelType = WorkshopItemSource.BuiltIn;
+            overlayScrollY = 0f;
+
+            if (lsm2 == null || !lsm2)
+                return false;
+
+            WorkshopLevelMetadata bound = ReadBoundLevel(lsm2);
+            if (bound != null)
+            {
+                hasBoundLevel = true;
+                folder = bound.folder;
+                levelKey = UiUtil.ResolveLevelKey(bound);
+                workshopId = bound.workshopId;
+                levelType = bound.levelType;
+            }
+
+            if (_instance != null)
+            {
+                HookState st;
+                if (_instance._hooks.TryGetValue(lsm2.GetInstanceID(), out st) && st != null && st.VirtualList != null)
+                    overlayScrollY = st.VirtualList.CurrentScrollY;
+            }
+
+            return true;
+        }
+
+        internal static void ArmOverlayReturnScroll(LevelSelectMenu2 lsm2, string levelKey, float scrollY)
+        {
+            if (_instance == null || lsm2 == null || !lsm2 || string.IsNullOrEmpty(levelKey))
+                return;
+
+            HookState st;
+            if (_instance._hooks.TryGetValue(lsm2.GetInstanceID(), out st) && st != null)
+            {
+                st.HasPendingReturnScroll = true;
+                st.PendingReturnScrollLevelKey = levelKey;
+                st.PendingReturnScrollY = Mathf.Max(0f, scrollY);
+            }
+        }
+
+        /// <summary>
+        /// Restores the previously selected level card inside <see cref="LevelSelectMenu2"/>
+        /// after <c>OnGotFocus()</c> / <c>Rebind()</c> populates its carousel list.
+        /// </summary>
+        internal static bool RestoreLevelSelection(
+            LevelSelectMenu2 lsm2,
+            string folder,
+            string levelKey,
+            ulong workshopId,
+            WorkshopItemSource levelType)
+        {
+            if (lsm2 == null || !lsm2 || lsm2.list == null || lsm2.list.itemContainer == null)
+                return false;
+
+            var items = CollectLiveMenuItems(lsm2.list);
+            if (items.Count == 0)
+                return false;
+
+            WorkshopMenuItem best = null;
+            int bestPriority = int.MaxValue;
+            bool bestInterior = false;
+            float bestMidDist = float.MaxValue;
+            float mid = (items.Count - 1) * 0.5f;
+
+            for (int i = 0; i < items.Count; i++)
+            {
+                WorkshopMenuItem candidate = items[i];
+                int priority = MatchLevelPriority(candidate.level, folder, levelKey, workshopId, levelType);
+                if (priority == int.MaxValue)
+                    continue;
+
+                bool interior = !lsm2.list.isCarousel || (candidate.index > 0 && candidate.index < items.Count - 1);
+                float midDist = Mathf.Abs(candidate.index - mid);
+
+                bool better = false;
+                if (priority < bestPriority)
+                {
+                    better = true;
+                }
+                else if (priority == bestPriority)
+                {
+                    if (interior && !bestInterior)
+                        better = true;
+                    else if (interior == bestInterior && midDist < bestMidDist)
+                        better = true;
+                }
+
+                if (better)
+                {
+                    best = candidate;
+                    bestPriority = priority;
+                    bestInterior = interior;
+                    bestMidDist = midDist;
+                }
+            }
+
+            if (best == null)
+                return false;
+
+            lsm2.list.FocusItem(best);
+            if (lsm2.list.onSelect != null)
+                lsm2.list.onSelect(best);
+            else
+                lsm2.BindLevel(best.level);
+
+            return true;
+        }
+
+        private static List<WorkshopMenuItem> CollectLiveMenuItems(ListView listView)
+        {
+            var items = new List<WorkshopMenuItem>();
+            if (listView == null)
+                return items;
+
+            if (ListViewButtonsField != null)
+            {
+                try
+                {
+                    var buttons = ListViewButtonsField.GetValue(listView) as List<Button>;
+                    if (buttons != null && buttons.Count > 0)
+                    {
+                        for (int i = 0; i < buttons.Count; i++)
+                        {
+                            Button btn = buttons[i];
+                            if (btn == null || !btn)
+                                continue;
+                            WorkshopMenuItem item = btn.GetComponent<WorkshopMenuItem>();
+                            if (item != null && item.level != null)
+                                items.Add(item);
+                        }
+                        if (items.Count > 0)
+                            return items;
+                    }
+                }
+                catch
+                {
+                    // Fall back to enumerating active children under itemContainer.
+                }
+            }
+
+            if (listView.itemContainer != null)
+            {
+                Transform container = listView.itemContainer.transform;
+                for (int i = 0; i < container.childCount; i++)
+                {
+                    Transform child = container.GetChild(i);
+                    if (child == null || !child.gameObject.activeSelf)
+                        continue;
+                    WorkshopMenuItem item = child.GetComponent<WorkshopMenuItem>();
+                    if (item != null && item.level != null)
+                        items.Add(item);
+                }
+            }
+
+            return items;
+        }
+
+        private static int MatchLevelPriority(
+            WorkshopLevelMetadata meta,
+            string folder,
+            string levelKey,
+            ulong workshopId,
+            WorkshopItemSource levelType)
+        {
+            if (meta == null)
+                return int.MaxValue;
+
+            if (!string.IsNullOrEmpty(folder) &&
+                string.Equals(meta.folder, folder, StringComparison.OrdinalIgnoreCase))
+                return 0;
+
+            if (!string.IsNullOrEmpty(levelKey) &&
+                string.Equals(UiUtil.ResolveLevelKey(meta), levelKey, StringComparison.OrdinalIgnoreCase))
+                return 1;
+
+            if (meta.levelType == levelType &&
+                meta.workshopId == workshopId &&
+                (levelType == WorkshopItemSource.BuiltIn ||
+                 levelType == WorkshopItemSource.EditorPick ||
+                 workshopId != 0UL))
+                return 2;
+
+            return int.MaxValue;
         }
 
         private static bool IsMultiplayerMode(LevelSelectMenu2 lsm2)

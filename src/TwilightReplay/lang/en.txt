@@ -69,7 +69,7 @@ HUD_LOAD_ERROR:Segment load failed: {0}
 
 # ESC exit confirmation dialog
 EXIT_DIALOG_TITLE:Exit Replay?
-EXIT_DIALOG_BODY:Return to the main menu and stop replay playback?
+EXIT_DIALOG_BODY:Stop replay playback and return to the previous screen?
 EXIT_DIALOG_CONFIRM:Exit Replay
 EXIT_DIALOG_CANCEL:Resume
 

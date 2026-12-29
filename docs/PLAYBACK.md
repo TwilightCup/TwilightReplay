@@ -135,18 +135,32 @@ Part of the [TwilightReplay Specification](README.md). Covers **R6**.
   - Intercepts `Game.ShowPause` during playback so pressing `ESC` (or
     controller Menu) directly opens a **Confirm Exit Replay** dialog (pausing
     playback while open and unlocking the cursor).
+  - When entering playback from a restorable main-menu screen
+    (`App.state == AppSate.Menu` and `MenuSystem.state == MainMenu`), captures
+    the originating `MenuTransition` and screen-specific browsing state
+    (`ReplaysMenu` category/level, focus pane, selected replay, and scroll
+    offsets; `LevelSelectMenu2` `displayMode`, selected level card, and
+    single-level overlay scroll offset; or any other restorable main-menu
+    page when launched via console), preserving that original return target
+    across replay-to-replay switches while already playing.
   - **Confirm**: cleanly restores all modified engine state
     (`cameraController.enabled = true`, `Listener` override cleared,
     `SubtitleManager` progress cleared, `ReplayRecorder` state `None`,
     `HSRTimer` unsuppressed, `TwilightInputOverlay` override cleared,
     `MenuSystem.keyboardState = KeyboardState.None`, `Time.timeScale = 1f`),
     drains any in-flight `allowSceneActivation = false` transition preload
-    before leaving ([Appendix C.6](ENGINE_INVARIANTS.md)), exits back to the
-    menu (`App.instance.PauseLeave(false)`), resets the persistent local player
-    character via `NetGame.instance.StopLocalGame()` /
-    `NetGame.instance.StartLocalGame()` (matching vanilla customization exit so
-    the ragdoll never receives a snap impulse or abnormal posture), and finally
-    restores `Physics.autoSimulation = true`.
+    before leaving ([Appendix C.6](ENGINE_INVARIANTS.md)), invokes
+    `App.instance.PauseLeave(false)` with a lowest-priority `App.PauseLeave`
+    prefix active only for TwilightReplay's exit so other mods' `PauseLeave`
+    hooks still execute while replacing vanilla's hardcoded `MainMenu` /
+    `ShowSubscribed` / `RatingMenu` redirects with level unload + `"Empty"`
+    scene transition, resets the persistent local player character via
+    `NetGame.instance.StopLocalGame()` / `NetGame.instance.StartLocalGame()`
+    (matching vanilla customization exit so the ragdoll never receives a snap
+    impulse or abnormal posture), shows the captured origin screen (falling
+    back to `MainMenu` if playback was started outside a restorable menu, e.g.
+    from live gameplay via console), and finally restores
+    `Physics.autoSimulation = true`.
   - **Cancel** (or pressing `ESC` again): dismisses the dialog and resumes
     playback.
 - **R6.7 `TwilightInputOverlay` Synchronization (Optional Soft Hook)**
