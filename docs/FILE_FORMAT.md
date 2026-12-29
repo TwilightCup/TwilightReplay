@@ -26,6 +26,13 @@ Part of the [TwilightReplay Specification](README.md). Covers **R4** and
     `categoryKey`, `enabledTags[]`, `isValid`, `invalidReasons[]`,
     `isMansionRun`, `maxMansionEndLevel`, `totalPlayableTicks`,
     `totalDurationMs`, `fixedDeltaTime`, and `segments[]`.
+  - **Canonical Tags & Filename Abbreviation**: `categoryKey` and
+    `enabledTags[]` always store full canonical `HSRTimer` tag IDs (never
+    2-letter abbreviations; untagged is `"Any"`). Generated `.twr` filenames
+    (`TwrFormat.GenerateFileName`) format the category segment with
+    `HSRTimer.TagDisplay.FormatCategoryKeyShort(...)` (2-letter codes such as
+    `CP`, `NC`, `JL`, `VO`, `GL`, `NE`, `CO`, or `Any`; custom tags without a
+    short name fall back to their raw ID).
   - **Per-Segment Metadata**: `levelKey`, `machineLevelId`, `levelType`
     (`WorkshopItemSource`), `levelNumber`, `workshopId`, `levelFolder`,
     `displayName`, `levelNetHash`, `segmentDurationTicks`, `segmentDurationMs`,
@@ -100,7 +107,8 @@ All integers are **little-endian**. Strings use UTF-8.
    - `uint32 manifestByteLength`: byte length of the following UTF-8 JSON
      manifest.
 2. **Uncompressed JSON Manifest (`manifestByteLength` bytes)**
-   - Serialized `ReplayManifest` containing run metadata and `segments[]`,
+   - Serialized `ReplayManifest` containing run metadata (with full canonical
+     `categoryKey` and `enabledTags[]`) and `segments[]`,
      where each `SegmentManifest` stores `payloadOffset` (absolute byte offset
      from start of file) and `payloadCompressedLength` (byte count of the GZip
      blob).

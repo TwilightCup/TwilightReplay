@@ -19,9 +19,9 @@ feature branch for PR) with the following public capabilities:
     seeds initial records from existing valid `subsegment/pb` `meta.json` files
     if present.
   - **Tag category partitioning (`categoryKey`)**: derived identically to
-    `SubsegmentManager` — sorted enabled HSRTimer tags joined by `+`, or
-    `"Any"` when no tags are enabled. Every distinct `categoryKey` tracks PBs
-    independently.
+    `SubsegmentManager` — sorted enabled canonical HSRTimer tag IDs joined by
+    `+`, or `"Any"` when no tags are enabled (never 2-letter abbreviations).
+    Every distinct `categoryKey` tracks PBs independently.
   - **Validity guard**: runs with any active hard invalid flag
     (`RunState.Flags.IsInvalid`) or with `RunState.SuppressPbRecording == true`
     MUST NEVER create or overwrite PB records.
@@ -98,6 +98,32 @@ feature branch for PR) with the following public capabilities:
   - While a `HudDisplayOverride` snapshot is active, `TimerHud` renders from
     the snapshot and skips live-only extras (`DrawTagExtras`, soft flags,
     `RetryTargetInvalidHint`, and marker edit-mode overlays).
+- **R2.6 Canonical Tag Abbreviations (`TagDisplay`)**
+  - `HSRTimer` defines canonical 2-letter tag abbreviations through
+    `IShortNamedTagRule` and `TagShortNames`:
+    - `Checkpoint` = `CP`
+    - `NoCheckpoint` = `NC`
+    - `Jumpless` = `JL`
+    - `Voiceline` = `VO`
+    - `Glitchless` = `GL`
+    - `NoEC` = `NE`
+    - `Co-op` = `CO`
+    - Untagged stays `Any`; custom tags without a short name fall back to their
+      raw ID.
+  - Exposes `HSRTimer.TagDisplay` (`FormatCategoryKeyShort`,
+    `FormatCategoryKey`, `FormatTags`, `ShortName`, etc.) and the
+    `UseShortTagNames` (`use_short_tag_names`) setting controlling `HSRTimer`'s
+    HUD tags line, `{category}`, and marker category headers (rendering full
+    canonical IDs or 2-letter abbreviations instead of localized tag names).
+  - `TwilightReplay` keeps full canonical `categoryKey` and `enabledTags[]` in
+    `.twr` manifests, PB partitioning, and `ReplayBrowseFilter`. It calls
+    `HSRTimer.TagDisplay.FormatCategoryKeyShort(...)` for `+`-joined
+    abbreviations in generated `.twr` filenames (`TwrFormat.GenerateFileName`),
+    and `HSRTimer.TagDisplay.FormatTags(...)` for comma-space (`", "`)
+    separated abbreviations in the `LevelSelectMenu2` overlay `Tag` column,
+    `ReplaysMenu` row `Tag`/`Category` column (showing `short (full)` in the
+    detail bar when tags are present), `PlaybackHud` top info bar `[tag]`
+    badge, and `replay list` console output.
 
 ---
 
@@ -128,3 +154,10 @@ feature branch for PR) with the following public capabilities:
   overlays) without mutating `TimerCore.State`; live `LeaderboardHud` and
   `MarkerOverlay` rendering are suppressed while `TimerCore.IsSuppressed` is
   true.
+- `TagDisplay` / `UseShortTagNames` (`use_short_tag_names`): canonical IDs are
+  always persisted and used for PB partitioning and filtering; `HSRTimer`
+  formats its HUD tags line, `{category}`, and marker headers as full canonical
+  IDs or 2-letter abbreviations per `UseShortTagNames`. `TwilightReplay` uses
+  `FormatCategoryKeyShort(...)` for `+`-joined abbreviations in generated
+  `.twr` filenames and `FormatTags(...)` for comma-space (`", "`) separated
+  abbreviations across UI and console display surfaces.

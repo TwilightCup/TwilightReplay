@@ -812,7 +812,7 @@ namespace TwilightReplay
             view.Runner.text = !string.IsNullOrEmpty(item.PlayerName) ? item.PlayerName : "Player";
             UiUtil.EnsureFontForText(view.Runner);
             view.Time.text = TwrFormat.FormatDurationMs(item.DisplayDurationMs);
-            view.Tag.text = !string.IsNullOrEmpty(item.CategoryKey) ? item.CategoryKey : "Any";
+            view.Tag.text = UiUtil.FormatCategoryTagsShort(item.CategoryKey);
             UiUtil.EnsureFontForText(view.Tag);
             view.Date.text = !string.IsNullOrEmpty(item.FormattedDate) ? item.FormattedDate : UiUtil.FormatDateShort(item.CreatedUtc);
 
@@ -937,7 +937,12 @@ namespace TwilightReplay
             if (!string.IsNullOrEmpty(sel.LevelDisplayName))
                 parts.Add("Level: " + sel.LevelDisplayName);
             parts.Add("Time: " + TwrFormat.FormatDurationMs(sel.DisplayDurationMs));
-            parts.Add("Category: " + (sel.CategoryKey ?? "Any"));
+            string shortCategory = UiUtil.FormatCategoryTagsShort(sel.CategoryKey);
+            string fullCategory = UiUtil.FormatCategoryTagsFull(sel.CategoryKey);
+            string categoryDisplay = string.Equals(shortCategory, fullCategory, StringComparison.Ordinal)
+                ? shortCategory
+                : shortCategory + " (" + fullCategory + ")";
+            parts.Add("Category: " + categoryDisplay);
             parts.Add("Segments: " + segCount);
 
             string line1 = string.Join("   |   ", parts.ToArray());

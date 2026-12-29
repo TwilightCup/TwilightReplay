@@ -21,7 +21,9 @@ Part of the [TwilightReplay Specification](README.md). Covers **R7**.
     - Displays local single-level replays mapped to that level using
       virtualized row recycling with a vertical scrollbar and smooth wheel
       scrolling, showing valid-only rank (`#N`, skipping invalid runs), player
-      name, segment time, and Tag category (invalid runs highlighted); visible
+      name, segment time, and Tag category (2-letter abbreviations separated by
+      `", "` via `HSRTimer.TagDisplay.FormatTags(...)`, e.g. `CP`, `NC, JL`, or
+      `Any`; invalid runs highlighted); visible
       rows animate in sequentially from top to bottom with a fade and slight
       right-to-left slide on load (fade-only when a single item is shown), and
       clicking an item launches single-level playback immediately.
@@ -54,17 +56,22 @@ Part of the [TwilightReplay Specification](README.md). Covers **R7**.
       - Filter bar: Tag filter cycle (`All`, `Any`, `Selected` — where `All`
         shows all replays, `Any` shows untagged `"Any"` replays, and `Selected`
         filters by the currently enabled tag combination in `HSRTimer`,
-        updating live when `HSRTimer` tags change) and Sort toggle
+        matching full canonical `categoryKey` values and updating live when
+        `HSRTimer` tags change) and Sort toggle
         (`Fastest Time` / `Newest Date`).
       - Scrollable replay list using virtualized row recycling with smooth wheel
         scrolling and a vertical scrollbar, showing: valid-only rank (`#N`,
         blank header, skipping invalid runs), Player Name, formatted Time
         (endpoint cumulative time for prefix-included ML items; level segment
-        time for IL items), Tag Category, and Date (invalid runs highlighted in
+        time for IL items), Tag Category (2-letter abbreviations separated by
+        `", "` via `HSRTimer.TagDisplay.FormatTags(...)`, e.g. `CP`, `NC, JL`,
+        or `Any`), and Date (invalid runs highlighted in
         the list and detailed in the action bar), animating visible rows in
         sequentially from top to bottom with a fade and slight right-to-left
         slide whenever the list loads (fade-only when a single item is shown).
-      - Detail/Action bar for the selected replay:
+      - Detail/Action bar for the selected replay (shows `short (full)` with
+        `", "` separation when tags are present, e.g.
+        `CP, VO (Checkpoint, Voiceline)`, or `Any` when untagged):
         - **Play** (single-level or multi-level depending on active view)
         - **Export Single Level** (visible when viewing an IL entry projected
           from a multi-level `.twr`)

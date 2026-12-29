@@ -980,7 +980,7 @@ namespace TwilightReplay
 
             view.TimeText.text = TwrFormat.FormatDurationMs(item.DisplayDurationMs);
 
-            string tag = !string.IsNullOrEmpty(item.CategoryKey) ? item.CategoryKey : "Any";
+            string tag = UiUtil.FormatCategoryTagsShort(item.CategoryKey);
             if (!string.Equals(view.TagText.text, tag, StringComparison.Ordinal))
             {
                 view.TagText.text = tag;

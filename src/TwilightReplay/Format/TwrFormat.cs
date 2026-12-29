@@ -354,7 +354,10 @@ namespace TwilightReplay
             string timestamp = FormatFileTimestamp(manifest != null ? manifest.createdUtc : null);
             string player = SanitizeFileNamePart(manifest != null ? manifest.playerName : "Player", "Player", 24);
             string scope = SanitizeFileNamePart(DescribeRunScope(manifest), "Run", 24);
-            string category = SanitizeFileNamePart(manifest != null ? manifest.categoryKey : "Any", "Any", 20);
+            string category = SanitizeFileNamePart(
+                HSRTimer.TagDisplay.FormatCategoryKeyShort(manifest != null ? manifest.categoryKey : "Any"),
+                "Any",
+                20);
             string duration = FormatCompactDuration(manifest != null ? manifest.totalDurationMs : 0L);
 
             string stem = timestamp + "_" + player + "_" + scope + "_" + category + "_" + duration;

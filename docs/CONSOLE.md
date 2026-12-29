@@ -13,7 +13,10 @@ Part of the [TwilightReplay Specification](README.md). Covers **R9**.
   - `replay status` — dump recorder state, playback state, active session
     segments, active replay/frame/speed/camera, and library count.
   - `replay list [all|any|steam|dark|aztec|misc|invalid|<levelKey>]` — list
-    indexed replays with short IDs, player names, times, tags, and validity.
+    indexed replays with short IDs, player names, times, tags (comma-space
+    `", "` separated 2-letter abbreviations via
+    `HSRTimer.TagDisplay.FormatTags(...)`; untagged as `Any`, custom tags
+    falling back to raw ID), and validity.
   - `replay play <indexOrId> [segmentIndex]` — start multi-level or
     single-level playback.
   - `replay stop` — cleanly stop playback and return to menu.

@@ -179,7 +179,7 @@ namespace TwilightReplay
                       .Append(e.ShortId).Append(" | ")
                       .Append(m != null ? m.playerName : "?").Append(" | ")
                       .Append(TwrFormat.FormatDurationMs(m != null ? m.totalDurationMs : 0L)).Append(" | ")
-                      .Append(m != null ? m.categoryKey : "?").Append(" | ")
+                      .Append(m != null ? UiUtil.FormatCategoryTagsShort(m.categoryKey) : "?").Append(" | ")
                       .Append(segs).Append(" seg");
                     if (m != null && !m.isValid)
                         sb.Append(" [INVALID]");
@@ -212,7 +212,7 @@ namespace TwilightReplay
                      .Append(it.SegmentIndex >= 0 ? " seg=" + it.SegmentIndex : " (ML)")
                      .Append(" | ").Append(it.PlayerName)
                      .Append(" | ").Append(TwrFormat.FormatDurationMs(it.DisplayDurationMs))
-                     .Append(" | ").Append(it.CategoryKey);
+                     .Append(" | ").Append(UiUtil.FormatCategoryTagsShort(it.CategoryKey));
                 if (!it.IsValid) outSb.Append(" [INVALID]");
                 outSb.AppendLine();
             }

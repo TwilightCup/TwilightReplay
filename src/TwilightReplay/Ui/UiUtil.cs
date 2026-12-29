@@ -818,6 +818,36 @@ namespace TwilightReplay
         }
 
         /// <summary>
+        /// Formats a <c>'+'</c>-delimited category key as abbreviated tag names separated by <c>", "</c>,
+        /// returning <c>"Any"</c> for null, empty, or <c>"Any"</c> keys.
+        /// </summary>
+        public static string FormatCategoryTagsShort(string categoryKey)
+        {
+            return FormatCategoryTags(categoryKey, true);
+        }
+
+        /// <summary>
+        /// Formats a <c>'+'</c>-delimited category key as full canonical tag names separated by <c>", "</c>,
+        /// returning <c>"Any"</c> for null, empty, or <c>"Any"</c> keys.
+        /// </summary>
+        public static string FormatCategoryTagsFull(string categoryKey)
+        {
+            return FormatCategoryTags(categoryKey, false);
+        }
+
+        private static string FormatCategoryTags(string categoryKey, bool useShort)
+        {
+            if (string.IsNullOrEmpty(categoryKey))
+                return "Any";
+            string trimmed = categoryKey.Trim();
+            if (trimmed.Length == 0 || string.Equals(trimmed, "Any", StringComparison.OrdinalIgnoreCase))
+                return "Any";
+
+            string[] parts = trimmed.Split('+');
+            return TagDisplay.FormatTags(parts, useShort, ", ", "Any");
+        }
+
+        /// <summary>
         /// Formats an ISO UTC timestamp string into compact local/UTC display form (<c>YYYY-MM-DD HH:mm</c>).
         /// </summary>
         public static string FormatDateShort(string createdUtc)

@@ -144,9 +144,7 @@ namespace TwilightReplay
                 ? manifest.playerName
                 : "Player";
             string levelName = ResolveCurrentLevelName(pm, manifest);
-            string tagCategory = (manifest != null && !string.IsNullOrEmpty(manifest.categoryKey))
-                ? manifest.categoryKey
-                : "Any";
+            string tagCategory = UiUtil.FormatCategoryTagsShort(manifest != null ? manifest.categoryKey : null);
 
             var leftParts = new List<string>(5);
             leftParts.Add(runner);
