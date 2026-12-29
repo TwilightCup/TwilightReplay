@@ -20,6 +20,7 @@ namespace TwilightReplay
         {
             public RectTransform Target;
             public CanvasGroup Group;
+            public float StartOffsetX;
             public float Delay;
             public bool Done;
         }
@@ -70,7 +71,9 @@ namespace TwilightReplay
 
         /// <summary>
         /// Registers a row's visual container (stretched inside its layout slot) and
-        /// places it in its initial transparent, rightward-offset state.
+        /// places it in its initial transparent state. Single-item lists fade in place
+        /// without horizontal translation; multi-item lists slide every entry (including
+        /// the first) left from the configured rightward offset.
         /// </summary>
         public void AddItem(RectTransform target, CanvasGroup group, int index)
         {
@@ -80,16 +83,36 @@ namespace TwilightReplay
             int relativeIndex = Mathf.Clamp(index - _firstVisibleIndex, 0, _maxStaggerSteps);
             float delay = _initialDelay + relativeIndex * _staggerDelay;
 
+            float startOffsetX;
+            if (_entries.Count == 0)
+            {
+                // Keep the first item stationary until a second item confirms a multi-item list.
+                startOffsetX = 0f;
+            }
+            else
+            {
+                if (_entries.Count == 1 && _slideOffsetX > 0f)
+                {
+                    Entry first = _entries[0];
+                    first.StartOffsetX = _slideOffsetX;
+                    if (first.Target != null && first.Target)
+                        first.Target.anchoredPosition = new Vector2(_slideOffsetX, 0f);
+                    _entries[0] = first;
+                }
+                startOffsetX = _slideOffsetX;
+            }
+
             target.anchorMin = Vector2.zero;
             target.anchorMax = Vector2.one;
             target.sizeDelta = Vector2.zero;
-            target.anchoredPosition = new Vector2(_slideOffsetX, 0f);
+            target.anchoredPosition = new Vector2(startOffsetX, 0f);
             group.alpha = 0f;
 
             _entries.Add(new Entry
             {
                 Target = target,
                 Group = group,
+                StartOffsetX = startOffsetX,
                 Delay = delay,
                 Done = false
             });
@@ -145,10 +168,13 @@ namespace TwilightReplay
 
                 float inv = 1f - t;
                 float fadeEase = 1f - (inv * inv);
-                float slideEase = 1f - (inv * inv * inv);
-
                 entry.Group.alpha = fadeEase;
-                entry.Target.anchoredPosition = new Vector2(_slideOffsetX * (1f - slideEase), 0f);
+
+                if (entry.StartOffsetX > 0f)
+                {
+                    float slideEase = 1f - (inv * inv * inv);
+                    entry.Target.anchoredPosition = new Vector2(entry.StartOffsetX * (1f - slideEase), 0f);
+                }
                 anyRemaining = true;
             }
 

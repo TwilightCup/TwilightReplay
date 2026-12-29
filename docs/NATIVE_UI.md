@@ -21,8 +21,9 @@ Part of the [TwilightReplay Specification](README.md). Covers **R7**.
     - Displays local single-level replays mapped to that level, showing
       valid-only rank (`#N`, skipping invalid runs), player name, segment time,
       and Tag category (invalid runs highlighted); rows animate in sequentially
-      from top to bottom with a fade and slight right-to-left slide on load,
-      and clicking an item launches single-level playback immediately.
+      from top to bottom with a fade and slight right-to-left slide on load
+      (fade-only when a single item is shown), and clicking an item launches
+      single-level playback immediately.
     - Places Tag filter and Sort mode buttons directly below the bottom-left
       edge of the preview area; their state stays synchronized with
       `ReplaysMenu` and filters/sorts the level-select replay list live.
@@ -58,7 +59,7 @@ Part of the [TwilightReplay Specification](README.md). Covers **R7**.
         items), Tag Category, and Date (invalid runs highlighted in the list
         and detailed in the action bar), animating rows in sequentially from
         top to bottom with a fade and slight right-to-left slide whenever the
-        list loads.
+        list loads (fade-only when a single item is shown).
       - Detail/Action bar for the selected replay:
         - **Play** (single-level or multi-level depending on active view)
         - **Export Single Level** (visible when viewing an IL entry projected
