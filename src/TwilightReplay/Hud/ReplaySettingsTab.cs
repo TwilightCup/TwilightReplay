@@ -127,6 +127,9 @@ namespace TwilightReplay
             KeybindRow(loc, "KeyCycleCamera", "SET_KEY_CYCLE_CAMERA", s.KeyCycleCamera);
             KeybindRow(loc, "KeySpeedDown", "SET_KEY_SPEED_DOWN", s.KeySpeedDown);
             KeybindRow(loc, "KeySpeedUp", "SET_KEY_SPEED_UP", s.KeySpeedUp);
+            KeybindRow(loc, "KeySpeedFineDown", "SET_KEY_SPEED_FINE_DOWN", s.KeySpeedFineDown);
+            KeybindRow(loc, "KeySpeedFineUp", "SET_KEY_SPEED_FINE_UP", s.KeySpeedFineUp);
+            KeybindRow(loc, "KeySpeedReset", "SET_KEY_SPEED_RESET", s.KeySpeedReset);
 
             // ── Diagnostics section ──────────────────────────────────────
             Section(loc.Get("SET_SECTION_DIAGNOSTICS"));
@@ -205,6 +208,9 @@ namespace TwilightReplay
                 case "KeyCycleCamera": s.KeyCycleCamera = key; break;
                 case "KeySpeedDown": s.KeySpeedDown = key; break;
                 case "KeySpeedUp": s.KeySpeedUp = key; break;
+                case "KeySpeedFineDown": s.KeySpeedFineDown = key; break;
+                case "KeySpeedFineUp": s.KeySpeedFineUp = key; break;
+                case "KeySpeedReset": s.KeySpeedReset = key; break;
             }
         }
 

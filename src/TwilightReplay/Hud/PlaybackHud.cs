@@ -333,10 +333,10 @@ namespace TwilightReplay
 
             string stepText = pm.SeekStepSeconds.ToString("0.##", CultureInfo.InvariantCulture) + "s";
 
-            var rewindRect = new Rect(curX, y, 52f, h);
+            var rewindRect = new Rect(curX, y, 58f, h);
             if (GUI.Button(rewindRect, "-" + stepText, _button))
                 pm.SeekStep(-1);
-            curX += 52f + 4f;
+            curX += 58f + 4f;
 
             var prevRect = new Rect(curX, y, 36f, h);
             if (GUI.Button(prevRect, "<|", _button))
@@ -348,21 +348,34 @@ namespace TwilightReplay
                 pm.StepFrames(1);
             curX += 36f + 4f;
 
-            var forwardRect = new Rect(curX, y, 52f, h);
+            var forwardRect = new Rect(curX, y, 58f, h);
             if (GUI.Button(forwardRect, "+" + stepText, _button))
                 pm.SeekStep(1);
-            curX += 52f + (gap * 2f);
+            curX += 58f + (gap * 2f);
 
             GUI.enabled = prevEnabled;
 
-            // Speed presets
+            // Speed presets (display custom non-preset speeds in the 1x slot; clicking it resets to 1x)
             float[] presets = ReplayPlaybackManager.SpeedPresets;
+            bool matchesPreset = false;
+            for (int i = 0; i < presets.Length; i++)
+            {
+                if (Mathf.Abs(pm.PlaybackSpeed - presets[i]) < 0.005f)
+                {
+                    matchesPreset = true;
+                    break;
+                }
+            }
+
             for (int i = 0; i < presets.Length; i++)
             {
                 float sp = presets[i];
-                bool active = Mathf.Abs(pm.PlaybackSpeed - sp) < 0.01f;
-                string spLabel = sp.ToString("0.##") + "x";
-                float bw = spLabel.Length >= 5 ? 50f : 42f;
+                bool isOneXSlot = Mathf.Abs(sp - ReplayPlaybackManager.DefaultPlaybackSpeed) < 0.005f;
+                bool showCustomInSlot = isOneXSlot && !matchesPreset;
+                bool active = showCustomInSlot || Mathf.Abs(pm.PlaybackSpeed - sp) < 0.005f;
+                float displayedSpeed = showCustomInSlot ? pm.PlaybackSpeed : sp;
+                string spLabel = displayedSpeed.ToString("0.##", CultureInfo.InvariantCulture) + "x";
+                float bw = (isOneXSlot || spLabel.Length >= 5) ? 50f : 42f;
                 var spRect = new Rect(curX, y, bw, h);
                 if (GUI.Button(spRect, spLabel, active ? _buttonActive : _button))
                     pm.SetSpeed(sp);

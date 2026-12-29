@@ -10,7 +10,7 @@ A BepInEx 5 plugin for *Human: Fall Flat* that records and plays back singleplay
   - Multi-level runs record inter-level falling/loading motion and appear in `Any%`, `Steam%`, `Dark%`, `Aztec%` (with prefix inclusion showing the endpoint's cumulative time), `Misc`, and `Invalid`.
   - Every completed level inside a multi-level run automatically appears in that level's single-level replay list (trimmed to playable frames) and can be exported as a standalone single-level `.twr` file.
 - **Shareable `.twr` files** tagged with the runner's Steam persona name (or custom override).
-- **Rich playback controls**: play/pause, scrubbable timeline with per-level markers, `0.25x`–`4x` playback speed, single-frame step, three camera modes (Original, Free Orbit Follow, Full Freecam), ESC exit confirmation, and automatic `TwilightInputOverlay` playback support when installed.
+- **Rich playback controls**: play/pause, scrubbable timeline with per-level markers, speed-scaled rewind/fast-forward, `0.25x`–`4x` presets plus fine `+/-0.1x` speed control (`0.1x`–`4x`) and `1x` reset, single-frame step, three camera modes (Original, Free Orbit Follow, Full Freecam), ESC exit confirmation, and automatic `TwilightInputOverlay` playback support when installed.
 - **Native game menu integration**: single-level replay overlay on the level preview area in `LevelSelectMenu2` plus a dedicated native `ReplaysMenu` accessible from the top bar.
 - **HSRTimer settings panel tab** with English (`en`) and Simplified Chinese (`zh-Hans`) localization, plus in-game console commands (`replay ...`).
 

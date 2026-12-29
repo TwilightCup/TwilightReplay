@@ -92,7 +92,7 @@ namespace TwilightReplay
             sb.AppendLine("  replay pause");
             sb.AppendLine("  replay seek <frame|ms|Xs>");
             sb.AppendLine("  replay step <delta>");
-            sb.AppendLine("  replay speed <0.25|0.5|1|2|4>");
+            sb.AppendLine("  replay speed <0.1-4|reset>");
             sb.AppendLine("  replay camera <original|orbit|freecam>");
             sb.AppendLine("  replay hud <on|off|toggle>");
             sb.AppendLine("  replay export <indexOrId> <segmentIndex>");
@@ -382,7 +382,7 @@ namespace TwilightReplay
         {
             if (args.Count < 1)
             {
-                Print("Usage: replay speed <0.25|0.5|1|2|4>");
+                Print("Usage: replay speed <0.1-4|reset>");
                 return;
             }
 
@@ -393,7 +393,15 @@ namespace TwilightReplay
                 return;
             }
 
-            string token = args[0].Trim().TrimEnd('x', 'X');
+            string raw = args[0].Trim();
+            if (string.Equals(raw, "reset", StringComparison.OrdinalIgnoreCase))
+            {
+                pm.ResetSpeed();
+                Print("Playback speed = " + pm.PlaybackSpeed.ToString("0.##", CultureInfo.InvariantCulture) + "x");
+                return;
+            }
+
+            string token = raw.TrimEnd('x', 'X');
             float speed;
             if (!float.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out speed) || speed <= 0f)
             {

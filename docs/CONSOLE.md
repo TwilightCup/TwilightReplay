@@ -24,7 +24,7 @@ Part of the [TwilightReplay Specification](README.md). Covers **R9**.
   - `replay seek <frame|ms>` — seek to a global frame (`123`) or timestamp
     (`12.5s` / `12500ms`).
   - `replay step <delta>` — step forward/backward by integer frames.
-  - `replay speed <0.25|0.5|1|2|4>` — set playback speed.
+  - `replay speed <0.1-4|reset>` — set playback speed or reset to `1x`.
   - `replay camera <original|orbit|freecam>` — switch camera mode.
   - `replay hud <on|off|toggle>` — toggle playback control bar.
   - `replay export <indexOrId> <segmentIndex>` — export a standalone

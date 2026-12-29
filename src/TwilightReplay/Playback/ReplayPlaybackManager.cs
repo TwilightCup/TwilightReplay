@@ -33,6 +33,10 @@ namespace TwilightReplay
         public const string SuppressionSourceId = "TwilightReplay.Playback";
 
         public const float BaseSeekStepSeconds = 5f;
+        public const float MinPlaybackSpeed = 0.1f;
+        public const float MaxPlaybackSpeed = 4f;
+        public const float DefaultPlaybackSpeed = 1f;
+        public const float FineSpeedStep = 0.1f;
         public static readonly float[] SpeedPresets = { 0.25f, 0.5f, 1f, 2f, 4f };
 
         public static ReplayPlaybackManager Instance { get; private set; }
@@ -867,25 +871,66 @@ namespace TwilightReplay
         {
             if (speed <= 0f || float.IsNaN(speed) || float.IsInfinity(speed))
                 return;
-            _playbackSpeed = Mathf.Clamp(speed, 0.25f, 4f);
+            float clamped = Mathf.Clamp(speed, MinPlaybackSpeed, MaxPlaybackSpeed);
+            _playbackSpeed = (float)Math.Round(clamped, 2, MidpointRounding.AwayFromZero);
+        }
+
+        /// <summary>
+        /// Adjusts playback speed by a relative delta (e.g. +/-0.1x),
+        /// clamped to [<see cref="MinPlaybackSpeed"/>, <see cref="MaxPlaybackSpeed"/>].
+        /// </summary>
+        public void AdjustSpeed(float delta)
+        {
+            if (!IsPlaying || float.IsNaN(delta) || float.IsInfinity(delta))
+                return;
+
+            double next = Math.Round((double)_playbackSpeed + delta, 2, MidpointRounding.AwayFromZero);
+            if (next < MinPlaybackSpeed)
+                next = MinPlaybackSpeed;
+            else if (next > MaxPlaybackSpeed)
+                next = MaxPlaybackSpeed;
+            _playbackSpeed = (float)next;
+        }
+
+        /// <summary>
+        /// Resets playback speed back to 1x.
+        /// </summary>
+        public void ResetSpeed()
+        {
+            if (!IsPlaying)
+                return;
+            _playbackSpeed = DefaultPlaybackSpeed;
         }
 
         public void CycleSpeed(int direction)
         {
-            int closest = 0;
-            float bestDiff = float.MaxValue;
-            for (int i = 0; i < SpeedPresets.Length; i++)
+            if (!IsPlaying || direction == 0)
+                return;
+
+            const float eps = 0.001f;
+            if (direction > 0)
             {
-                float diff = Mathf.Abs(SpeedPresets[i] - _playbackSpeed);
-                if (diff < bestDiff)
+                for (int i = 0; i < SpeedPresets.Length; i++)
                 {
-                    bestDiff = diff;
-                    closest = i;
+                    if (SpeedPresets[i] > _playbackSpeed + eps)
+                    {
+                        _playbackSpeed = SpeedPresets[i];
+                        return;
+                    }
+                }
+                _playbackSpeed = SpeedPresets[SpeedPresets.Length - 1];
+            }
+            else
+            {
+                for (int i = SpeedPresets.Length - 1; i >= 0; i--)
+                {
+                    if (SpeedPresets[i] < _playbackSpeed - eps)
+                    {
+                        _playbackSpeed = SpeedPresets[i];
+                        return;
+                    }
                 }
             }
-
-            int next = Mathf.Clamp(closest + direction, 0, SpeedPresets.Length - 1);
-            _playbackSpeed = SpeedPresets[next];
         }
 
         public void SetCameraMode(ReplayCameraMode mode)
@@ -1380,6 +1425,12 @@ namespace TwilightReplay
                 CycleSpeed(-1);
             if (Input.GetKeyDown(s.KeySpeedUp))
                 CycleSpeed(1);
+            if (Input.GetKeyDown(s.KeySpeedFineDown))
+                AdjustSpeed(-FineSpeedStep);
+            if (Input.GetKeyDown(s.KeySpeedFineUp))
+                AdjustSpeed(FineSpeedStep);
+            if (Input.GetKeyDown(s.KeySpeedReset))
+                ResetSpeed();
         }
 
         private void LateUpdate()

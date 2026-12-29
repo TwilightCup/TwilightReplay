@@ -42,6 +42,9 @@ namespace TwilightReplay
         public KeyCode KeyCycleCamera = KeyCode.C;
         public KeyCode KeySpeedDown = KeyCode.LeftBracket;
         public KeyCode KeySpeedUp = KeyCode.RightBracket;
+        public KeyCode KeySpeedFineDown = KeyCode.DownArrow;
+        public KeyCode KeySpeedFineUp = KeyCode.UpArrow;
+        public KeyCode KeySpeedReset = KeyCode.Delete;
 
         /// <summary>
         /// Canonical key order used for INI serialization and console inspection.
@@ -63,6 +66,9 @@ namespace TwilightReplay
             "KeyCycleCamera",
             "KeySpeedDown",
             "KeySpeedUp",
+            "KeySpeedFineDown",
+            "KeySpeedFineUp",
+            "KeySpeedReset",
             "DebugLogging"
         };
 
@@ -153,6 +159,15 @@ namespace TwilightReplay
                     return true;
                 case "keyspeedup":
                     value = KeySpeedUp.ToString();
+                    return true;
+                case "keyspeedfinedown":
+                    value = KeySpeedFineDown.ToString();
+                    return true;
+                case "keyspeedfineup":
+                    value = KeySpeedFineUp.ToString();
+                    return true;
+                case "keyspeedreset":
+                    value = KeySpeedReset.ToString();
                     return true;
                 case "debuglogging":
                     value = DebugLogging ? "true" : "false";
@@ -250,6 +265,12 @@ namespace TwilightReplay
                     return TryAssignKey(val, ref KeySpeedDown, out error);
                 case "keyspeedup":
                     return TryAssignKey(val, ref KeySpeedUp, out error);
+                case "keyspeedfinedown":
+                    return TryAssignKey(val, ref KeySpeedFineDown, out error);
+                case "keyspeedfineup":
+                    return TryAssignKey(val, ref KeySpeedFineUp, out error);
+                case "keyspeedreset":
+                    return TryAssignKey(val, ref KeySpeedReset, out error);
                 case "debuglogging":
                     {
                         bool parsed;
@@ -303,6 +324,9 @@ namespace TwilightReplay
             KeyCycleCamera = KeyCode.C;
             KeySpeedDown = KeyCode.LeftBracket;
             KeySpeedUp = KeyCode.RightBracket;
+            KeySpeedFineDown = KeyCode.DownArrow;
+            KeySpeedFineUp = KeyCode.UpArrow;
+            KeySpeedReset = KeyCode.Delete;
             DebugLogging = false;
         }
 

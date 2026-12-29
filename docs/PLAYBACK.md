@@ -86,8 +86,12 @@ Part of the [TwilightReplay Specification](README.md). Covers **R6**.
   - **Per-level boundary markers** rendered on the timeline at the end of each
     level segment in multi-level playback; clicking a marker jumps directly to
     that boundary (or level start/end).
-  - **Playback speed presets**: `0.25x`, `0.5x`, `1x`, `2x`, `4x` (selectable
-    via HUD buttons or speed hotkeys, default `[` / `]`).
+  - **Playback speed controls**:
+    - **5 speed presets**: `0.25x`, `0.5x`, `1x`, `2x`, `4x` (selectable via
+      HUD buttons or preset speed hotkeys, default `[` / `]`).
+    - **Fine speed adjustment**: steps playback speed by `+/-0.1x` within
+      `0.1x`–`4x` (default `DownArrow` / `UpArrow`) and resets directly back to
+      `1x` (default `Delete`, or clicking the `1x` HUD slot).
   - **Rewind / Fast-Forward**: jumps backward or forward by a speed-scaled
     replay duration (`5s * playbackSpeed`, e.g., `5s` at `1x`, `2.5s` at `0.5x`,
     `10s` at `2x`) while preserving the current play/pause state (HUD buttons
@@ -117,7 +121,8 @@ Part of the [TwilightReplay Specification](README.md). Covers **R6**.
     name, current level & category badge, scrubbable timeline with level-end
     markers, current/total formatted time (`MM:SS.mmm` / frame number),
     Play/Pause, Rewind/Fast-Forward, Prev/Next Frame, speed buttons
-    (`0.25x`–`4x`), camera mode toggle, and Exit button.
+    (`0.25x`–`4x`, displaying any custom non-preset speed in the `1x` slot where
+    clicking resets back to `1x`), camera mode toggle, and Exit button.
   - Visibility toggled by configurable hotkey (default `H`) for unobstructed
     viewing/recording.
   - Releases the mouse cursor whenever the HUD bar is visible and not actively

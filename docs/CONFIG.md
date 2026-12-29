@@ -37,6 +37,9 @@ Part of the [TwilightReplay Specification](README.md). Covers **R8**.
       - `KeyCycleCamera` (`C`)
       - `KeySpeedDown` (`LeftBracket`)
       - `KeySpeedUp` (`RightBracket`)
+      - `KeySpeedFineDown` (`DownArrow`)
+      - `KeySpeedFineUp` (`UpArrow`)
+      - `KeySpeedReset` (`Delete`)
     - `DebugLogging` (`bool`, default `false` — when enabled, logs extra
       lifecycle and normal-usage performance diagnostics to BepInEx log)
 - **R8.3 Localization**
